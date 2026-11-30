@@ -150,7 +150,7 @@
         if (!passkeys) return;
         $('passkey-signin').hidden = false;
         $('passkey-button').addEventListener('click', () => passkeySignIn('optional').catch(passkeyFailed));
-        PublicKeyCredential.isConditionalMediationAvailable?.().then(ok => ok && passkeySignIn('conditional').catch(passkeyFailed));
+        PublicKeyCredential.isConditionalMediationAvailable?.().then(ok => ok && passkeySignIn('conditional').catch(() => {}));
       });
 
       form.addEventListener('submit', async event => {
