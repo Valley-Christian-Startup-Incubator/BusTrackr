@@ -20,7 +20,7 @@ export async function pilot([command, ...args], {accounts, mailer, siteUrl, log 
   if (command === 'list') {
     const members = accounts.members();
     if (!members.length) return log('No pilot members yet.');
-    for (const member of members) log(`${member.email}  approved ${member.approvedAt}  ${member.invitedAt ? `invited ${member.invitedAt}` : 'not invited'}  ${member.sessions} active session(s)`);
+    for (const member of members) log(`${member.email}  approved ${member.approvedAt}  ${member.invitedAt ? `invited ${member.invitedAt}` : 'not invited'}  ${member.sessions} session(s)  ${member.passkeys} passkey(s)`);
     return;
   }
   if (!parsed.success || !['approve', 'remove'].includes(command)) throw new Error(usage);

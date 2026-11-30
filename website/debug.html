@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Debug · BusTrackr</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0b1b2b">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <style>
+    :root { --bg: #f4f6f8; --card: #fff; --ink: #0b1b2b; --muted: #5b6b7b; --line: #dde3ea; --go: #157a3c; --warn: #b4540a; --bad: #b42318; --info: #1f5fa8; color-scheme: light; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0b1218; --card: #141e27; --ink: #e8eef4; --muted: #93a3b3; --line: #24323f; --go: #3fbf6f; --warn: #f0a050; --bad: #f26b5b; --info: #6aa8ef; color-scheme: dark; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, -apple-system, sans-serif; -webkit-text-size-adjust: 100%; }
+    main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; display: grid; gap: 16px; }
+    header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    h1 { font-size: 20px; margin: 0; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    .muted { color: var(--muted); font-size: 14px; }
+    .big { font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid currentColor; white-space: nowrap; }
+    .go { color: var(--go); } .warn { color: var(--warn); } .bad { color: var(--bad); } .info { color: var(--info); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button, input { font: inherit; color: inherit; }
+    button { min-height: 48px; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: progress; }
+    .primary { flex: 1 1 100%; min-height: 72px; font-size: 22px; background: var(--go); border-color: var(--go); color: #fff; }
+    .secondary { flex: 1 1 auto; }
+    input { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-width: 0; }
+    label { font-size: 14px; color: var(--muted); display: grid; gap: 4px; }
+    .fields { display: grid; grid-template-columns: 7em 1fr; gap: 8px; margin-top: 12px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+    .stat b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    td, th { text-align: left; padding: 8px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 12px; color: var(--muted); font-weight: 600; border-top: 0; }
+    td.time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    td button { min-height: 32px; padding: 2px 10px; font-size: 13px; }
+    .day td { background: var(--bg); font-weight: 700; font-size: 13px; }
+    #message:empty { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>BusTrackr debug</h1>
+      <span class="muted" id="who"></span>
+    </header>
+    <p class="card bad" id="message" role="alert"></p>
+
+    <section class="card" aria-labelledby="camera-title">
+      <h2 id="camera-title">Camera</h2>
+      <div class="row"><span class="badge" id="detected">…</span><span class="badge" id="feed">…</span></div>
+      <p class="big" id="age">…</p>
+      <p class="muted" id="last"></p>
+    </section>
+
+    <section class="card" aria-labelledby="log-title">
+      <h2 id="log-title">What you see</h2>
+      <div class="row">
+        <button class="primary" type="button" data-kind="bus">I see a bus</button>
+        <button class="secondary" type="button" data-kind="no-bus">Camera alerted, no bus</button>
+      </div>
+      <div class="fields">
+        <label>Minutes ago<input id="minutes" type="number" inputmode="numeric" min="0" max="240" value="0"></label>
+        <label>Note<input id="note" type="text" maxlength="500" placeholder="Optional, e.g. which bus or where"></label>
+      </div>
+      <p class="muted" id="logged" role="status"></p>
+    </section>
+
+    <section class="card" aria-labelledby="today-title">
+      <h2 id="today-title">Today</h2>
+      <div class="stats" id="stats"></div>
+      <p class="muted" id="window"></p>
+    </section>
+
+    <section class="card" aria-labelledby="timeline-title">
+      <div class="row" style="justify-content: space-between"><h2 id="timeline-title">Last 14 days</h2><button type="button" id="csv">Download CSV</button></div>
+      <table><thead><tr><th>Time</th><th>Source</th><th>Result</th><th></th></tr></thead><tbody id="timeline"></tbody></table>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const $ = id => document.getElementById(id);
+      const zone = {timeZone: 'America/Los_Angeles'};
+      const clock = iso => new Date(iso).toLocaleTimeString('en-US', {...zone, hour: 'numeric', minute: '2-digit', second: '2-digit'});
+      const day = iso => new Date(iso).toLocaleDateString('en-US', {...zone, weekday: 'short', month: 'short', day: 'numeric'});
+      const ago = ms => ms < 60_000 ? `${Math.floor(ms / 1000)}s ago` : ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min ago` : ms < 86_400_000 ? `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms % 3_600_000 / 60_000)} min ago` : `${Math.floor(ms / 86_400_000)} days ago`;
+      const delta = s => s === 0 ? 'same moment' : `${Math.abs(s) >= 60 ? `${Math.floor(Math.abs(s) / 60)}m ${Math.abs(s) % 60}s` : `${Math.abs(s)}s`} ${s < 0 ? 'earlier' : 'later'}`;
+      const labels = {
+        'camera-caught': ['Camera caught it', 'go'], 'camera-missed': ['Camera missed it', 'bad'],
+        'false-alarm': ['False alarm', 'bad'], 'no-alert': ['No alert to match', 'muted'],
+        confirmed: ['Confirmed by you', 'go'], unchecked: ['Not checked', 'muted'],
+      };
+      let data = null, skew = 0;
+
+      function cell(text, className = '') {const td = document.createElement('td'); td.textContent = text; if (className) td.className = className; return td;}
+      function badge(verdict) {const [text, tone] = labels[verdict]; const span = document.createElement('span'); span.className = `badge ${tone}`; span.textContent = text; return span;}
+
+      function tick() {
+        if (!data) return;
+        const now = Date.now() + skew, latest = data.feed.latest, at = latest && (latest.eventAt || latest.receivedAt);
+        const recent = at && now - Date.parse(at) <= data.matchWindowSeconds * 1000;
+        $('detected').textContent = !at ? 'Never detected' : recent ? 'Bus detected now' : 'No bus right now';
+        $('detected').className = `badge ${recent ? 'go' : 'muted'}`;
+        $('age').textContent = at ? ago(now - Date.parse(at)) : 'No sightings';
+        $('last').textContent = at ? `Last detection ${day(at)} at ${clock(at)}${latest.checkpoint ? ` · ${latest.checkpoint}` : ''}` : '';
+      }
+
+      function render() {
+        $('who').textContent = data.email;
+        const status = data.feed.status;
+        $('feed').textContent = `Feed ${status}`;
+        $('feed').className = `badge ${status === 'connected' ? 'go' : status === 'sample' ? 'info' : 'bad'}`;
+        $('window').textContent = `A report and a camera sighting within ${data.matchWindowSeconds / 60} minutes count as the same bus.`;
+
+        const today = day(data.now);
+        const isToday = item => day(item.observedAt || item.eventAt || item.receivedAt) === today;
+        const obs = data.observations.filter(isToday), cams = data.sightings.filter(isToday);
+        const count = (list, verdict) => list.filter(item => item.verdict === verdict).length;
+        $('stats').replaceChildren(...[
+          ['Camera', cams.length], ['Your reports', obs.length], ['Caught', count(obs, 'camera-caught')],
+          ['Missed', count(obs, 'camera-missed')], ['False alarms', count(obs, 'false-alarm')], ['Unchecked', count(cams, 'unchecked')],
+        ].map(([label, value]) => {const div = document.createElement('div'); div.className = 'stat'; div.innerHTML = '<b></b><span class="muted"></span>'; div.firstChild.textContent = value; div.lastChild.textContent = label; return div;}));
+
+        const rows = [
+          ...data.observations.map(o => ({at: o.observedAt, o})),
+          ...data.sightings.map(s => ({at: s.eventAt || s.receivedAt, s})),
+        ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+        let lastDay = null;
+        $('timeline').replaceChildren(...rows.flatMap(({at, o, s}) => {
+          const out = [];
+          if (day(at) !== lastDay) {
+            lastDay = day(at);
+            const tr = document.createElement('tr'); tr.className = 'day'; const td = cell(lastDay); td.colSpan = 4; tr.append(td); out.push(tr);
+          }
+          const tr = document.createElement('tr');
+          const result = document.createElement('td');
+          if (o) {
+            result.append(badge(o.verdict));
+            if (o.match) result.append(` camera ${delta(o.match.deltaSeconds)}`);
+            if (o.note) result.append(document.createElement('br'), o.note);
+            const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete';
+            remove.addEventListener('click', () => removeObservation(o.id, remove));
+            const actions = document.createElement('td'); actions.append(remove);
+            tr.append(cell(clock(at), 'time'), cell(o.kind === 'bus' ? 'You: bus' : 'You: no bus'), result, actions);
+          } else {
+            result.append(badge(s.verdict));
+            if (s.duplicateOf) result.append(' repeat alert');
+            tr.append(cell(clock(at), 'time'), cell('Camera'), result, cell(''));
+          }
+          out.push(tr);
+          return out;
+        }));
+        tick();
+      }
+
+      async function api(path, options = {}) {
+        const response = await fetch(path, {cache: 'no-store', ...options, headers: {'Content-Type': 'application/json', ...options.headers}});
+        const body = await response.json().catch(() => ({}));
+        if (response.status === 401) {location.replace('/signin?next=/debug'); throw new Error('Signing in…');}
+        if (!response.ok) throw new Error(body.error || `Request failed (${response.status})`);
+        return body;
+      }
+      async function load() {
+        try {
+          data = await api('/api/debug');
+          skew = Date.parse(data.now) - Date.now();
+          $('message').textContent = '';
+          render();
+        } catch (error) {$('message').textContent = error.message;}
+      }
+      async function log(kind, button) {
+        button.disabled = true;
+        try {
+          const minutesAgo = Math.max(0, Math.min(240, Number($('minutes').value) || 0));
+          const entry = await api('/api/debug/observations', {method: 'POST', body: JSON.stringify({kind, minutesAgo, note: $('note').value})});
+          $('logged').textContent = `Logged "${kind === 'bus' ? 'bus' : 'no bus'}" at ${clock(entry.observedAt)}.`;
+          $('minutes').value = 0; $('note').value = '';
+          navigator.vibrate?.(30);
+          await load();
+        } catch (error) {$('message').textContent = error.message;}
+        finally {button.disabled = false;}
+      }
+      async function removeObservation(id, button) {
+        if (!confirm('Delete this report?')) return;
+        button.disabled = true;
+        try {await api(`/api/debug/observations/${id}`, {method: 'DELETE'}); await load();}
+        catch (error) {$('message').textContent = error.message; button.disabled = false;}
+      }
+      function csv() {
+        const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+        const lines = [
+          ...data.observations.map(o => [o.observedAt, 'manual', o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
+          ...data.sightings.map(s => [s.eventAt || s.receivedAt, 'camera', s.duplicateOf ? 'repeat' : 'sighting', s.verdict, '', '', '', '', '', s.id]),
+        ].sort((a, b) => a[0].localeCompare(b[0]));
+        lines.unshift(['time', 'source', 'kind', 'verdict', 'matched_camera_at', 'delta_seconds', 'note', 'feed_status_when_logged', 'camera_latest_when_logged', 'id']);
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([lines.map(line => line.map(quote).join(',')).join('\n')], {type: 'text/csv'}));
+        link.download = `bustrackr-debug-${data.now.slice(0, 10)}.csv`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+      }
+
+      for (const button of document.querySelectorAll('[data-kind]')) button.addEventListener('click', () => log(button.dataset.kind, button));
+      $('csv').addEventListener('click', () => data && csv());
+      load();
+      setInterval(load, 10_000);
+      setInterval(tick, 1000);
+      document.addEventListener('visibilitychange', () => {if (!document.hidden) load();});
+    })();
+  </script>
+</body>
+</html>

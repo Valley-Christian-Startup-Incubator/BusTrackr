@@ -55,7 +55,7 @@ test('removing a member signs them out and voids their unused links', async t =>
   await app.run('approve', 'rider@example.com', '--resend');
   const session = app.accounts.signIn(loginIn(app.sent[0]));
   await app.run('list');
-  assert.match(app.lines.at(-1), /^rider@example\.com  approved 2026-11-09T15:00:00\.000Z  invited 2026-11-09T15:00:00\.000Z  1 active session\(s\)$/);
+  assert.match(app.lines.at(-1), /^rider@example\.com  approved 2026-11-09T15:00:00\.000Z  invited 2026-11-09T15:00:00\.000Z  1 session\(s\)  0 passkey\(s\)$/);
 
   await app.run('remove', 'rider@example.com');
   assert.equal(app.accounts.sessionEmail(session), null);
