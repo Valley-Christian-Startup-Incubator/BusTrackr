@@ -31,7 +31,7 @@
     "@turf/buffer": "^7.4.0",
     "@turf/helpers": "^7.4.0",
     "lucide-react": "^0.468.0",
-    "mailauth": "^8.0.4",
+    "mailauth": "^8.2.0",
     "mailparser": "^3.14.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
