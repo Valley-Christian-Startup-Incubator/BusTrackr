@@ -14,7 +14,7 @@ const schema = `CREATE TABLE IF NOT EXISTS observations (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, stop TEXT NOT NULL, observed_at TEXT NOT NULL, note TEXT NOT NULL,
   camera_latest_at TEXT, feed_status TEXT, recorded_at TEXT NOT NULL);`;
 const submission = z.object({
-  kind: z.enum(['bus', 'no-bus']),
+  kind: z.enum(['arrived', 'left', 'no-bus']),
   // Only reports from the camera corner can be checked against the camera; Fehren reports time the trip.
   stop: z.enum(['camera', 'fehren']).default('camera'),
   observedAt: z.iso.datetime().optional(),
@@ -47,11 +47,26 @@ export function openObservations(path, {now = () => new Date()} = {}) {
 
 const eventTime = event => Date.parse(event.eventAt || event.receivedAt);
 
-// Pairs each manual observation with the nearest camera sighting, then labels every sighting by what was seen on the ground.
+const dwellLimitMs = 2 * 3_600_000;
+
+// Arrivals and false-alarm reports at the camera corner are paired with the nearest camera sighting.
+// A departure is paired with the latest earlier arrival at the same stop to time how long the bus stayed.
+// The camera only reports a bus entering its zone, so departures and Fehren reports are never scored against it.
 export function reconcile(observations, events, windowMs = matchWindowMs) {
   const sightings = events.filter(event => Number.isFinite(eventTime(event)));
   const verdicts = new Map();
+  const dwell = new Map();
+  const arrivals = new Map();
+  for (const observation of [...observations].sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt))) {
+    const at = Date.parse(observation.observedAt), arrived = arrivals.get(observation.stop);
+    if (observation.kind === 'arrived') arrivals.set(observation.stop, at);
+    if (observation.kind === 'left' && arrived !== undefined && at - arrived <= dwellLimitMs) {
+      dwell.set(observation.id, Math.round((at - arrived) / 1000));
+      arrivals.delete(observation.stop);
+    }
+  }
   const paired = observations.map(observation => {
+    if (observation.kind === 'left') return {...observation, match: null, dwellSeconds: dwell.get(observation.id) ?? null, verdict: 'left'};
     if (observation.stop === 'fehren') return {...observation, match: null, verdict: 'at-fehren'};
     const at = Date.parse(observation.observedAt);
     let nearest = null;
@@ -59,9 +74,10 @@ export function reconcile(observations, events, windowMs = matchWindowMs) {
       const gap = Math.abs(eventTime(event) - at);
       if (gap <= windowMs && (!nearest || gap < Math.abs(eventTime(nearest) - at))) nearest = event;
     }
-    if (nearest) verdicts.set(nearest.id, observation.kind === 'bus' ? 'confirmed' : 'false-alarm');
+    const arrived = observation.kind === 'arrived';
+    if (nearest) verdicts.set(nearest.id, arrived ? 'confirmed' : 'false-alarm');
     const match = nearest && {id: nearest.id, eventAt: nearest.eventAt || nearest.receivedAt, deltaSeconds: Math.round((eventTime(nearest) - at) / 1000)};
-    const verdict = observation.kind === 'bus' ? (match ? 'camera-caught' : 'camera-missed') : (match ? 'false-alarm' : 'no-alert');
+    const verdict = arrived ? (match ? 'camera-caught' : 'camera-missed') : (match ? 'false-alarm' : 'no-alert');
     return {...observation, match, verdict};
   });
   return {

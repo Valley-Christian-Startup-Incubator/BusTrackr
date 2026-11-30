@@ -9,11 +9,11 @@ import {openAccounts} from './accounts.mjs';
 import {debugRoutes, openObservations, reconcile} from './debug.mjs';
 
 const at = (time, extra = {}) => ({id: `cam-${time}`, eventAt: `2026-11-30T${time}:00.000Z`, ...extra});
-const seen = (time, kind = 'bus', stop = 'camera') => ({id: `you-${time}`, kind, stop, observedAt: `2026-11-30T${time}:00.000Z`});
+const seen = (time, kind = 'arrived', stop = 'camera') => ({id: `you-${time}`, kind, stop, observedAt: `2026-11-30T${time}:00.000Z`});
 
 test('each manual observation is matched to the nearest camera sighting within five minutes', () => {
   const {observations, sightings} = reconcile(
-    [seen('15:02'), seen('15:30'), seen('16:00', 'no-bus'), seen('17:00', 'no-bus'), seen('16:31', 'bus', 'fehren')],
+    [seen('15:02'), seen('15:30'), seen('16:00', 'no-bus'), seen('17:00', 'no-bus'), seen('16:31', 'arrived', 'fehren'), seen('16:35', 'left', 'fehren'), seen('15:33', 'left')],
     [at('15:00'), at('15:04'), at('15:59'), at('16:30')],
   );
   assert.deepEqual(observations.map(o => [o.verdict, o.match?.id ?? null, o.match?.deltaSeconds ?? null]), [
@@ -22,7 +22,10 @@ test('each manual observation is matched to the nearest camera sighting within f
     ['false-alarm', 'cam-15:59', -60],
     ['no-alert', null, null],
     ['at-fehren', null, null],
+    ['left', null, null],
+    ['left', null, null],
   ]);
+  assert.deepEqual(observations.filter(o => o.kind === 'left').map(o => o.dwellSeconds), [240, 180], 'each departure is timed from the latest arrival at its stop');
   assert.deepEqual(sightings.map(s => s.verdict), ['confirmed', 'unchecked', 'false-alarm', 'unchecked']);
 });
 
@@ -51,19 +54,19 @@ test('only admins can open the debug panel', async t => {
   const app = await panel(t);
   assert.equal((await app.call('/api/debug')).status, 401);
   assert.equal((await app.call('/api/debug', app.rider)).status, 403);
-  assert.equal((await app.call('/api/debug/observations', app.rider, {method: 'POST', body: '{"kind":"bus"}'})).status, 403);
+  assert.equal((await app.call('/api/debug/observations', app.rider, {method: 'POST', body: '{"kind":"arrived"}'})).status, 403);
   assert.equal((await app.call('/api/debug', app.owner)).status, 200);
 });
 
 test('an admin logs what they see, it is reconciled with the camera, and a mistake can be deleted', async t => {
   const app = await panel(t);
-  const logged = await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus', observedAt: '2026-11-30T15:59:00.000Z', note: 'white shuttle'})});
+  const logged = await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'arrived', observedAt: '2026-11-30T15:59:00.000Z', note: 'white shuttle'})});
   assert.equal(logged.status, 200);
   const entry = await logged.json();
   assert.deepEqual({observedAt: entry.observedAt, cameraLatestAt: entry.cameraLatestAt, feedStatus: entry.feedStatus,},
     {observedAt: '2026-11-30T15:59:00.000Z', cameraLatestAt: '2026-11-30T15:58:00.000Z', feedStatus: 'connected'});
   app.tick(60_000);
-  await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus'})});
+  await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'arrived'})});
 
   const data = await (await app.call('/api/debug', app.owner)).json();
   assert.equal(data.feed.status, 'connected');
@@ -71,9 +74,9 @@ test('an admin logs what they see, it is reconciled with the camera, and a mista
   assert.deepEqual(data.sightings.map(s => [s.id, s.verdict]), [['cam-15:58', 'confirmed'], ['cam-10:00', 'unchecked']]);
 
   assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'maybe'})})).status, 400);
-  assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus', observedAt: '2026-11-29T15:00:00.000Z'})})).status, 400, 'no more than a day back');
-  assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus', observedAt: '2026-11-30T17:00:00.000Z'})})).status, 400, 'not in the future');
-  assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', headers: {Origin: 'https://evil.example'}, body: '{"kind":"bus"}'})).status, 403);
+  assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'arrived', observedAt: '2026-11-29T15:00:00.000Z'})})).status, 400, 'no more than a day back');
+  assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'arrived', observedAt: '2026-11-30T17:00:00.000Z'})})).status, 400, 'not in the future');
+  assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', headers: {Origin: 'https://evil.example'}, body: '{"kind":"arrived"}'})).status, 403);
   assert.equal((await app.call(`/api/debug/observations/${entry.id}`, app.owner, {method: 'DELETE'})).status, 200);
   assert.equal((await (await app.call('/api/debug', app.owner)).json()).observations.length, 1);
 });

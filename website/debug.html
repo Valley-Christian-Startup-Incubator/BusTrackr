@@ -13,7 +13,8 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, -apple-system, sans-serif; -webkit-text-size-adjust: 100%; }
     main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-    td { overflow-wrap: anywhere; }
+    td { overflow-wrap: break-word; }
+    td button { white-space: nowrap; margin-top: 6px; }
     header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
     h1 { font-size: 20px; margin: 0; }
     h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
@@ -26,8 +27,9 @@
     button, input { font: inherit; color: inherit; }
     button { min-height: 48px; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 600; cursor: pointer; }
     button:disabled { opacity: .5; cursor: progress; }
-    .primary { flex: 1 1 100%; min-height: 72px; font-size: 22px; background: var(--go); border-color: var(--go); color: #fff; }
-    .secondary { flex: 1 1 auto; }
+    .primary { flex: 1 1 40%; min-height: 72px; font-size: 22px; background: var(--go); border-color: var(--go); color: #fff; }
+    .primary.leave { background: var(--info); border-color: var(--info); }
+    .secondary { flex: 1 1 100%; }
     input { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-width: 0; }
     label { font-size: 14px; color: var(--muted); display: grid; gap: 4px; }
     .fields { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 8px; margin-top: 12px; }
@@ -73,8 +75,9 @@
         <label><input type="radio" name="stop" value="fehren"><span>Fehren</span></label>
       </fieldset>
       <div class="row">
-        <button class="primary" type="button" data-kind="bus">I see a bus</button>
-        <button class="secondary" type="button" data-kind="no-bus">Camera alerted, no bus</button>
+        <button class="primary" type="button" data-kind="arrived">Bus arrived</button>
+        <button class="primary leave" type="button" data-kind="left">Bus left</button>
+        <button class="secondary" type="button" data-kind="no-bus" id="no-bus">Camera alerted, no bus</button>
       </div>
       <div class="fields">
         <label>Time (blank = now)<input id="time" type="time"></label>
@@ -91,7 +94,7 @@
 
     <section class="card" aria-labelledby="timeline-title">
       <div class="row" style="justify-content: space-between"><h2 id="timeline-title">Last 14 days</h2><button type="button" id="csv">Download CSV</button></div>
-      <table><thead><tr><th>Time</th><th>Source</th><th>Result</th><th></th></tr></thead><tbody id="timeline"></tbody></table>
+      <table><thead><tr><th>Time</th><th>Source</th><th>Result</th></tr></thead><tbody id="timeline"></tbody></table>
     </section>
   </main>
   <script>
@@ -101,10 +104,12 @@
       const clock = iso => new Date(iso).toLocaleTimeString('en-US', {...zone, hour: 'numeric', minute: '2-digit', second: '2-digit'});
       const day = iso => new Date(iso).toLocaleDateString('en-US', {...zone, weekday: 'short', month: 'short', day: 'numeric'});
       const ago = ms => ms < 60_000 ? `${Math.floor(ms / 1000)}s ago` : ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min ago` : ms < 86_400_000 ? `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms % 3_600_000 / 60_000)} min ago` : `${Math.floor(ms / 86_400_000)} days ago`;
+      const kinds = {arrived: 'arrived', left: 'left', 'no-bus': 'no bus'};
+      const duration = s => s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
       const delta = s => s === 0 ? 'same moment' : `${Math.abs(s) >= 60 ? `${Math.floor(Math.abs(s) / 60)}m ${Math.abs(s) % 60}s` : `${Math.abs(s)}s`} ${s < 0 ? 'earlier' : 'later'}`;
       const labels = {
         'camera-caught': ['Camera caught it', 'go'], 'camera-missed': ['Camera missed it', 'bad'],
-        'false-alarm': ['False alarm', 'bad'], 'no-alert': ['No alert to match', 'muted'], 'at-fehren': ['At Fehren', 'info'],
+        'false-alarm': ['False alarm', 'bad'], 'no-alert': ['No alert to match', 'muted'], 'at-fehren': ['Arrived at Fehren', 'info'], left: ['Left', 'info'],
         confirmed: ['Confirmed by you', 'go'], unchecked: ['Not checked', 'muted'],
       };
       let data = null, skew = 0;
@@ -135,7 +140,8 @@
         const count = (list, verdict) => list.filter(item => item.verdict === verdict).length;
         $('stats').replaceChildren(...[
           ['Camera', cams.length], ['Your reports', obs.length], ['Caught', count(obs, 'camera-caught')],
-          ['Missed', count(obs, 'camera-missed')], ['False alarms', count(obs, 'false-alarm')], ['Unchecked', count(cams, 'unchecked')], ['At Fehren', count(obs, 'at-fehren')],
+          ['Missed', count(obs, 'camera-missed')], ['False alarms', count(obs, 'false-alarm')], ['Unchecked', count(cams, 'unchecked')],
+          ['Fehren arrivals', count(obs, 'at-fehren')], ['Departures', count(obs, 'left')],
         ].map(([label, value]) => {const div = document.createElement('div'); div.className = 'stat'; div.innerHTML = '<b></b><span class="muted"></span>'; div.firstChild.textContent = value; div.lastChild.textContent = label; return div;}));
 
         const rows = [
@@ -147,22 +153,23 @@
           const out = [];
           if (day(at) !== lastDay) {
             lastDay = day(at);
-            const tr = document.createElement('tr'); tr.className = 'day'; const td = cell(lastDay); td.colSpan = 4; tr.append(td); out.push(tr);
+            const tr = document.createElement('tr'); tr.className = 'day'; const td = cell(lastDay); td.colSpan = 3; tr.append(td); out.push(tr);
           }
           const tr = document.createElement('tr');
           const result = document.createElement('td');
           if (o) {
             result.append(badge(o.verdict));
             if (o.match) result.append(` camera ${delta(o.match.deltaSeconds)}`);
+            if (o.dwellSeconds != null) result.append(` stayed ${duration(o.dwellSeconds)}`);
             if (o.note) result.append(document.createElement('br'), o.note);
             const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete';
             remove.addEventListener('click', () => removeObservation(o.id, remove));
-            const actions = document.createElement('td'); actions.append(remove);
-            tr.append(cell(clock(at), 'time'), cell(`You: ${o.kind === 'bus' ? 'bus' : 'no bus'}${o.stop === 'fehren' ? ' at Fehren' : ''}`), result, actions);
+            const actions = document.createElement('div'); actions.append(remove); result.append(actions);
+            tr.append(cell(clock(at), 'time'), cell(`You: ${kinds[o.kind]}${o.stop === 'fehren' ? ' at Fehren' : ''}`), result);
           } else {
             result.append(badge(s.verdict));
             if (s.duplicateOf) result.append(' repeat alert');
-            tr.append(cell(clock(at), 'time'), cell('Camera'), result, cell(''));
+            tr.append(cell(clock(at), 'time'), cell('Camera'), result);
           }
           out.push(tr);
           return out;
@@ -196,7 +203,7 @@
             observedAt = at.toISOString();
           }
           const entry = await api('/api/debug/observations', {method: 'POST', body: JSON.stringify({kind, stop, observedAt, note: $('note').value})});
-          $('logged').textContent = `Logged "${kind === 'bus' ? 'bus' : 'no bus'}"${stop === 'fehren' ? ' at Fehren' : ''} at ${clock(entry.observedAt)}.`;
+          $('logged').textContent = `Logged "${kinds[kind]}"${stop === 'fehren' ? ' at Fehren' : ''} at ${clock(entry.observedAt)}.`;
           $('time').value = ''; $('note').value = '';
           navigator.vibrate?.(30);
           await load();
@@ -212,10 +219,10 @@
       function csv() {
         const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
         const lines = [
-          ...data.observations.map(o => [o.observedAt, `manual-${o.stop}`, o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
-          ...data.sightings.map(s => [s.eventAt || s.receivedAt, 'camera', s.duplicateOf ? 'repeat' : 'sighting', s.verdict, '', '', '', '', '', s.id]),
+          ...data.observations.map(o => [o.observedAt, `manual-${o.stop}`, o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.dwellSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
+          ...data.sightings.map(s => [s.eventAt || s.receivedAt, 'camera', s.duplicateOf ? 'repeat' : 'sighting', s.verdict, '', '', '', '', '', '', s.id]),
         ].sort((a, b) => a[0].localeCompare(b[0]));
-        lines.unshift(['time', 'source', 'kind', 'verdict', 'matched_camera_at', 'delta_seconds', 'note', 'feed_status_when_logged', 'camera_latest_when_logged', 'id']);
+        lines.unshift(['time', 'source', 'kind', 'verdict', 'matched_camera_at', 'delta_seconds', 'dwell_seconds', 'note', 'feed_status_when_logged', 'camera_latest_when_logged', 'id']);
         const link = document.createElement('a');
         link.href = URL.createObjectURL(new Blob([lines.map(line => line.map(quote).join(',')).join('\n')], {type: 'text/csv'}));
         link.download = `bustrackr-debug-${data.now.slice(0, 10)}.csv`;
@@ -223,6 +230,8 @@
         URL.revokeObjectURL(link.href);
       }
 
+      // "No bus" only makes sense where the camera is.
+      for (const radio of document.querySelectorAll('[name="stop"]')) radio.addEventListener('change', () => {$('no-bus').hidden = radio.value === 'fehren' && radio.checked;});
       for (const button of document.querySelectorAll('[data-kind]')) button.addEventListener('click', () => log(button.dataset.kind, button));
       $('csv').addEventListener('click', () => data && csv());
       load();
