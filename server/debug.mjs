@@ -11,13 +11,16 @@ export const matchWindowMs = 5 * 60_000;
 const historyDays = 14;
 
 const schema = `CREATE TABLE IF NOT EXISTS observations (
-  id TEXT PRIMARY KEY, kind TEXT NOT NULL, observed_at TEXT NOT NULL, note TEXT NOT NULL, email TEXT NOT NULL,
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, stop TEXT NOT NULL, observed_at TEXT NOT NULL, note TEXT NOT NULL,
   camera_latest_at TEXT, feed_status TEXT, recorded_at TEXT NOT NULL);`;
 const submission = z.object({
   kind: z.enum(['bus', 'no-bus']),
-  minutesAgo: z.number().int().min(0).max(240).default(0),
+  // Only reports from the camera corner can be checked against the camera; Fehren reports time the trip.
+  stop: z.enum(['camera', 'fehren']).default('camera'),
+  observedAt: z.iso.datetime().optional(),
   note: z.string().trim().max(500).default(''),
 });
+const backdateMs = 24 * 3_600_000;
 export const observationsPath = env => join(dirname(env.ALERT_STATE_FILE || '.data/alerts.json'), 'observations.sqlite');
 export const adminEmails = env => (env.ADMIN_EMAILS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
 
@@ -25,15 +28,15 @@ export function openObservations(path, {now = () => new Date()} = {}) {
   if (path !== ':memory:') mkdirSync(dirname(path), {recursive: true});
   const db = new DatabaseSync(path);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; ${schema}`);
-  const row = r => ({id: r.id, kind: r.kind, observedAt: r.observed_at, note: r.note, email: r.email,
+  const row = r => ({id: r.id, kind: r.kind, stop: r.stop, observedAt: r.observed_at, note: r.note,
     cameraLatestAt: r.camera_latest_at, feedStatus: r.feed_status, recordedAt: r.recorded_at});
   return {
-    record({kind, minutesAgo, note}, {email, cameraLatestAt, feedStatus}) {
+    record({kind, stop, observedAt, note}, {cameraLatestAt, feedStatus}) {
       const at = now();
-      const entry = {id: randomUUID(), kind, observedAt: new Date(at.getTime() - minutesAgo * 60_000).toISOString(), note, email,
+      const entry = {id: randomUUID(), kind, stop, observedAt: new Date(observedAt ?? at).toISOString(), note,
         cameraLatestAt: cameraLatestAt ?? null, feedStatus: feedStatus ?? null, recordedAt: at.toISOString()};
-      db.prepare(`INSERT INTO observations (id, kind, observed_at, note, email, camera_latest_at, feed_status, recorded_at)
-        VALUES (:id, :kind, :observedAt, :note, :email, :cameraLatestAt, :feedStatus, :recordedAt)`).run(entry);
+      db.prepare(`INSERT INTO observations (id, kind, stop, observed_at, note, camera_latest_at, feed_status, recorded_at)
+        VALUES (:id, :kind, :stop, :observedAt, :note, :cameraLatestAt, :feedStatus, :recordedAt)`).run(entry);
       return entry;
     },
     since: iso => db.prepare('SELECT * FROM observations WHERE observed_at >= ? ORDER BY observed_at').all(iso).map(row),
@@ -49,6 +52,7 @@ export function reconcile(observations, events, windowMs = matchWindowMs) {
   const sightings = events.filter(event => Number.isFinite(eventTime(event)));
   const verdicts = new Map();
   const paired = observations.map(observation => {
+    if (observation.stop === 'fehren') return {...observation, match: null, verdict: 'at-fehren'};
     const at = Date.parse(observation.observedAt);
     let nearest = null;
     for (const event of sightings) {
@@ -87,8 +91,10 @@ export function debugRoutes({accounts, observations, admins, feed, events, allow
       let input;
       try {input = submission.parse(JSON.parse(await boundedText(req, 4000)));}
       catch {return respond(400, {error: 'Invalid observation'});}
+      const age = input.observedAt && now().getTime() - Date.parse(input.observedAt);
+      if (age < -60_000 || age > backdateMs) return respond(400, {error: 'Pick a time in the last 24 hours.'});
       const {status, latest} = feed();
-      return respond(200, observations.record(input, {email, feedStatus: status, cameraLatestAt: latest?.eventAt || latest?.receivedAt}));
+      return respond(200, observations.record(input, {feedStatus: status, cameraLatestAt: latest?.eventAt || latest?.receivedAt}));
     }
     const removal = pathname.match(/^\/api\/debug\/observations\/([0-9a-f-]{36})$/);
     if (req.method === 'DELETE' && removal) return observations.remove(removal[1]) ? respond(200, {removed: true}) : respond(404, {error: 'Not found'});

@@ -6,13 +6,43 @@ import {z} from 'zod';
 import {boundedText} from './resend.mjs';
 import {renderEmail} from './email.mjs';
 import {requestLimiter} from './notifications.mjs';
+import {emailHash, emailKey, isSealed, seal, unseal} from './privacy.mjs';
 
 const schema = `
 CREATE TABLE IF NOT EXISTS members (email TEXT PRIMARY KEY, approved_at TEXT NOT NULL, invited_at TEXT);
 CREATE TABLE IF NOT EXISTS login_tokens (hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT);
 CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, email TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS passkeys (id TEXT PRIMARY KEY, email TEXT NOT NULL, public_key BLOB NOT NULL, counter INTEGER NOT NULL,
+CREATE TABLE IF NOT EXISTS passkeys (id TEXT PRIMARY KEY, email_h TEXT NOT NULL, public_key BLOB NOT NULL, counter INTEGER NOT NULL,
   transports TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT);`;
+// email columns hold AES-GCM ciphertext ("e1:"); email_h holds the keyed HMAC ("h1:") used for every lookup and join.
+const sealedSchema = `
+CREATE UNIQUE INDEX IF NOT EXISTS members_email_h ON members (email_h);
+CREATE INDEX IF NOT EXISTS login_tokens_email_h ON login_tokens (email_h);
+CREATE INDEX IF NOT EXISTS sessions_email_h ON sessions (email_h);`;
+const sealedTables = ['members', 'login_tokens', 'sessions'];
+
+// One-time, idempotent: add email_h, seal plaintext emails, then rewrite the file so no plaintext stays in free pages or the WAL.
+export function migrateSealed(db, keys) {
+  let changed = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const t of sealedTables) {
+      if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'email_h'`).get()) db.exec(`ALTER TABLE ${t} ADD COLUMN email_h TEXT`);
+      const update = db.prepare(`UPDATE ${t} SET email = ?, email_h = ? WHERE rowid = ?`);
+      for (const row of db.prepare(`SELECT rowid AS r, email, email_h FROM ${t}`).all()) {
+        const plain = unseal(keys, row.email);
+        if (plain === null) throw new Error(`BUSTRACKR_EMAIL_KEY does not open existing ${t} rows. Refusing to start; restore the key that sealed them.`);
+        if (isSealed(row.email) && row.email_h) continue;
+        update.run(seal(keys, plain), emailHash(keys, plain), row.r);
+        changed++;
+      }
+    }
+    db.exec(sealedSchema);
+    db.exec('COMMIT');
+  } catch (error) {db.exec('ROLLBACK'); throw error;}
+  if (changed) {db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.exec('VACUUM'); db.exec('PRAGMA wal_checkpoint(TRUNCATE)');}
+  return changed;
+}
 const signInMinutes = 15;
 // Sessions last until sign-out or removal from the pilot. Browsers cap a cookie at 400 days, so each visit renews it.
 const cookieSeconds = 400 * 86_400;
@@ -29,62 +59,70 @@ export function verifyLink(siteUrl, login) {
   return url.href;
 }
 
-export function openAccounts(path, {now = () => new Date()} = {}) {
+export function openAccounts(path, {now = () => new Date(), env = process.env} = {}) {
+  const keys = emailKey(env); // throws without the key, before the database is touched
   mkdirSync(dirname(path), {recursive: true});
   const db = new DatabaseSync(path);
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; ${schema}`);
-  const later = ms => new Date(now().getTime() + ms).toISOString();
-  function createSession(email) {
+  db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON; ${schema}`);
+  migrateSealed(db, keys);
+  const h = email => emailHash(keys, email);
+  const open = v => unseal(keys, v) ?? '(hidden)';
+  function createSession(emailH, sealed) {
     const session = token();
-    db.prepare("INSERT INTO sessions (hash, email, created_at, expires_at) VALUES (?, ?, ?, 'never')").run(hash(session), email, now().toISOString());
+    db.prepare("INSERT INTO sessions (hash, email_h, email, created_at, expires_at) VALUES (?, ?, ?, ?, 'never')").run(hash(session), emailH, sealed, now().toISOString());
     return session;
   }
-  const passkey = row => row && {id: row.id, email: row.email, publicKey: new Uint8Array(row.public_key), counter: row.counter, transports: JSON.parse(row.transports)};
+  const passkey = row => row && {id: row.id, publicKey: new Uint8Array(row.public_key), counter: row.counter, transports: JSON.parse(row.transports)};
+  const later = ms => new Date(now().getTime() + ms).toISOString();
   function transaction(work) {
     db.exec('BEGIN IMMEDIATE');
     try {const result = work(); db.exec('COMMIT'); return result;} catch (error) {db.exec('ROLLBACK'); throw error;}
   }
   return {
     approve(email) {
-      db.prepare('INSERT OR IGNORE INTO members (email, approved_at) VALUES (?, ?)').run(email, now().toISOString());
-      return db.prepare('SELECT approved_at AS approvedAt, invited_at AS invitedAt FROM members WHERE email = ?').get(email);
+      db.prepare('INSERT OR IGNORE INTO members (email_h, email, approved_at) VALUES (?, ?, ?)').run(h(email), seal(keys, email), now().toISOString());
+      return db.prepare('SELECT approved_at AS approvedAt, invited_at AS invitedAt FROM members WHERE email_h = ?').get(h(email));
     },
-    markInvited: email => {db.prepare('UPDATE members SET invited_at = ? WHERE email = ?').run(now().toISOString(), email);},
+    markInvited: email => {db.prepare('UPDATE members SET invited_at = ? WHERE email_h = ?').run(now().toISOString(), h(email));},
     members: () => db.prepare(`SELECT email, approved_at AS approvedAt, invited_at AS invitedAt,
-      (SELECT count(*) FROM sessions WHERE sessions.email = members.email) AS sessions,
-      (SELECT count(*) FROM passkeys WHERE passkeys.email = members.email) AS passkeys FROM members ORDER BY approved_at`).all(),
+      (SELECT count(*) FROM sessions WHERE sessions.email_h = members.email_h) AS sessions,
+      (SELECT count(*) FROM passkeys WHERE passkeys.email_h = members.email_h) AS passkeys FROM members ORDER BY approved_at`).all()
+      .map(row => ({...row, email: open(row.email)})),
     remove: email => transaction(() => {
-      db.prepare('DELETE FROM passkeys WHERE email = ?').run(email);
-      db.prepare('DELETE FROM sessions WHERE email = ?').run(email);
-      db.prepare('DELETE FROM login_tokens WHERE email = ?').run(email);
-      return db.prepare('DELETE FROM members WHERE email = ?').run(email).changes === 1;
+      db.prepare('DELETE FROM passkeys WHERE email_h = ?').run(h(email));
+      db.prepare('DELETE FROM sessions WHERE email_h = ?').run(h(email));
+      db.prepare('DELETE FROM login_tokens WHERE email_h = ?').run(h(email));
+      return db.prepare('DELETE FROM members WHERE email_h = ?').run(h(email)).changes === 1;
     }),
-    isMember: email => Boolean(db.prepare('SELECT 1 FROM members WHERE email = ?').get(email)),
+    isMember: email => Boolean(db.prepare('SELECT 1 FROM members WHERE email_h = ?').get(h(email))),
     issueLoginToken(email, ms = signInMinutes * 60_000) {
       const login = token();
       db.prepare('DELETE FROM login_tokens WHERE expires_at <= ?').run(now().toISOString());
-      db.prepare('INSERT INTO login_tokens (hash, email, expires_at) VALUES (?, ?, ?)').run(hash(login), email, later(ms));
+      db.prepare('INSERT INTO login_tokens (hash, email_h, email, expires_at) VALUES (?, ?, ?, ?)').run(hash(login), h(email), seal(keys, email), later(ms));
       return login;
     },
     // The token is marked used and the session created together, so a double-clicked link yields one session.
     signIn: login => transaction(() => {
       const at = now().toISOString();
       const row = db.prepare(`UPDATE login_tokens SET used_at = ? WHERE hash = ? AND used_at IS NULL AND expires_at > ?
-        AND email IN (SELECT email FROM members) RETURNING email`).get(at, hash(login), at);
-      return row ? createSession(row.email) : null;
+        AND email_h IN (SELECT email_h FROM members) RETURNING email_h, email`).get(at, hash(login), at);
+      return row ? createSession(row.email_h, seal(keys, open(row.email))) : null;
     }),
-    sessionEmail: session => db.prepare('SELECT email FROM sessions JOIN members USING (email) WHERE hash = ?').get(hash(session))?.email ?? null,
-    addPasskey({id, email, publicKey, counter, transports = []}) {
-      db.prepare('INSERT INTO passkeys (id, email, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(id, email, publicKey, counter, JSON.stringify(transports), now().toISOString());
+    sessionEmail: session => {
+      const row = db.prepare('SELECT members.email AS email FROM sessions JOIN members USING (email_h) WHERE hash = ?').get(hash(session));
+      return row ? open(row.email) : null;
     },
-    passkeysFor: email => db.prepare('SELECT * FROM passkeys WHERE email = ? ORDER BY created_at').all(email).map(passkey),
-    passkey: id => passkey(db.prepare('SELECT * FROM passkeys JOIN members USING (email) WHERE id = ?').get(id)),
+    addPasskey({id, email, publicKey, counter, transports = []}) {
+      db.prepare('INSERT INTO passkeys (id, email_h, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, h(email), publicKey, counter, JSON.stringify(transports), now().toISOString());
+    },
+    passkeysFor: email => db.prepare('SELECT * FROM passkeys WHERE email_h = ? ORDER BY created_at').all(h(email)).map(passkey),
+    passkey: id => passkey(db.prepare('SELECT passkeys.* FROM passkeys JOIN members USING (email_h) WHERE id = ?').get(id)),
     // The counter and session are written together so a replayed assertion can't slip between them.
     signInWithPasskey: (id, counter) => transaction(() => {
-      const row = db.prepare('UPDATE passkeys SET counter = ?, last_used_at = ? WHERE id = ? AND email IN (SELECT email FROM members) RETURNING email')
-        .get(counter, now().toISOString(), id);
-      return row ? {email: row.email, session: createSession(row.email)} : null;
+      const row = db.prepare(`UPDATE passkeys SET counter = ?, last_used_at = ? WHERE id = ? AND email_h IN (SELECT email_h FROM members)
+        RETURNING email_h, (SELECT email FROM members WHERE members.email_h = passkeys.email_h) AS email`).get(counter, now().toISOString(), id);
+      return row ? {email: open(row.email), session: createSession(row.email_h, seal(keys, open(row.email)))} : null;
     }),
     signOut: session => {db.prepare('DELETE FROM sessions WHERE hash = ?').run(hash(session));},
     close: () => db.close(),

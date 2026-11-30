@@ -90,9 +90,10 @@ const handleNotifications=notificationRoutes(notifications || unavailableNotific
 const waitlist=!sample && process.env.RESEND_API_KEY?.trim() && process.env.WAITLIST_SEGMENT_ID?.trim() && process.env.WAITLIST_FROM?.trim()
   ?createWaitlist({apiKey:process.env.RESEND_API_KEY,segmentId:process.env.WAITLIST_SEGMENT_ID,from:process.env.WAITLIST_FROM}):null;
 const handleWaitlist=waitlistRoutes(waitlist,{allowedOrigins});
+if(!sample && !once && !process.env.BUSTRACKR_EMAIL_KEY?.trim()) throw new Error('BUSTRACKR_EMAIL_KEY is not set in .env.server. Refusing to start: member emails are stored encrypted and need this key.');
 let accounts;
 try {if(!sample && !once)accounts=openAccounts(accountsPath(process.env));}
-catch {console.error('Account storage unavailable; pilot sign-in is closed.');}
+catch (error) {if(/BUSTRACKR_EMAIL_KEY/.test(error.message))throw error;console.error('Account storage unavailable; pilot sign-in is closed.');}
 const mailer=!sample && process.env.RESEND_API_KEY?.trim() && process.env.WAITLIST_FROM?.trim()?createMailer({apiKey:process.env.RESEND_API_KEY,from:process.env.WAITLIST_FROM}):null;
 const handleSession=sessionRoutes({accounts,mailer,sample,allowedOrigins,siteUrl:pilotSiteUrl(process.env)});
 const handlePasskeys=passkeyRoutes({accounts,allowedOrigins,siteUrl:pilotSiteUrl(process.env)});

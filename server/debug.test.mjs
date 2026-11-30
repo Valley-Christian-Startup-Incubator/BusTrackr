@@ -1,3 +1,4 @@
+process.env.BUSTRACKR_EMAIL_KEY ??= Buffer.alloc(32, 7).toString('base64');
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -8,11 +9,11 @@ import {openAccounts} from './accounts.mjs';
 import {debugRoutes, openObservations, reconcile} from './debug.mjs';
 
 const at = (time, extra = {}) => ({id: `cam-${time}`, eventAt: `2026-11-30T${time}:00.000Z`, ...extra});
-const seen = (time, kind = 'bus') => ({id: `you-${time}`, kind, observedAt: `2026-11-30T${time}:00.000Z`});
+const seen = (time, kind = 'bus', stop = 'camera') => ({id: `you-${time}`, kind, stop, observedAt: `2026-11-30T${time}:00.000Z`});
 
 test('each manual observation is matched to the nearest camera sighting within five minutes', () => {
   const {observations, sightings} = reconcile(
-    [seen('15:02'), seen('15:30'), seen('16:00', 'no-bus'), seen('17:00', 'no-bus')],
+    [seen('15:02'), seen('15:30'), seen('16:00', 'no-bus'), seen('17:00', 'no-bus'), seen('16:31', 'bus', 'fehren')],
     [at('15:00'), at('15:04'), at('15:59'), at('16:30')],
   );
   assert.deepEqual(observations.map(o => [o.verdict, o.match?.id ?? null, o.match?.deltaSeconds ?? null]), [
@@ -20,6 +21,7 @@ test('each manual observation is matched to the nearest camera sighting within f
     ['camera-missed', null, null],
     ['false-alarm', 'cam-15:59', -60],
     ['no-alert', null, null],
+    ['at-fehren', null, null],
   ]);
   assert.deepEqual(sightings.map(s => s.verdict), ['confirmed', 'unchecked', 'false-alarm', 'unchecked']);
 });
@@ -55,11 +57,11 @@ test('only admins can open the debug panel', async t => {
 
 test('an admin logs what they see, it is reconciled with the camera, and a mistake can be deleted', async t => {
   const app = await panel(t);
-  const logged = await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus', minutesAgo: 1, note: 'white shuttle'})});
+  const logged = await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus', observedAt: '2026-11-30T15:59:00.000Z', note: 'white shuttle'})});
   assert.equal(logged.status, 200);
   const entry = await logged.json();
-  assert.deepEqual({observedAt: entry.observedAt, cameraLatestAt: entry.cameraLatestAt, feedStatus: entry.feedStatus, email: entry.email},
-    {observedAt: '2026-11-30T15:59:00.000Z', cameraLatestAt: '2026-11-30T15:58:00.000Z', feedStatus: 'connected', email: 'owner@example.com'});
+  assert.deepEqual({observedAt: entry.observedAt, cameraLatestAt: entry.cameraLatestAt, feedStatus: entry.feedStatus,},
+    {observedAt: '2026-11-30T15:59:00.000Z', cameraLatestAt: '2026-11-30T15:58:00.000Z', feedStatus: 'connected'});
   app.tick(60_000);
   await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus'})});
 
@@ -69,6 +71,8 @@ test('an admin logs what they see, it is reconciled with the camera, and a mista
   assert.deepEqual(data.sightings.map(s => [s.id, s.verdict]), [['cam-15:58', 'confirmed'], ['cam-10:00', 'unchecked']]);
 
   assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'maybe'})})).status, 400);
+  assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus', observedAt: '2026-11-29T15:00:00.000Z'})})).status, 400, 'no more than a day back');
+  assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', body: JSON.stringify({kind: 'bus', observedAt: '2026-11-30T17:00:00.000Z'})})).status, 400, 'not in the future');
   assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', headers: {Origin: 'https://evil.example'}, body: '{"kind":"bus"}'})).status, 403);
   assert.equal((await app.call(`/api/debug/observations/${entry.id}`, app.owner, {method: 'DELETE'})).status, 200);
   assert.equal((await (await app.call('/api/debug', app.owner)).json()).observations.length, 1);

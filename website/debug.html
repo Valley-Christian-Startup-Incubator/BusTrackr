@@ -12,7 +12,8 @@
     @media (prefers-color-scheme: dark) { :root { --bg: #0b1218; --card: #141e27; --ink: #e8eef4; --muted: #93a3b3; --line: #24323f; --go: #3fbf6f; --warn: #f0a050; --bad: #f26b5b; --info: #6aa8ef; color-scheme: dark; } }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, -apple-system, sans-serif; -webkit-text-size-adjust: 100%; }
-    main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; display: grid; gap: 16px; }
+    main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    td { overflow-wrap: anywhere; }
     header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
     h1 { font-size: 20px; margin: 0; }
     h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
@@ -29,7 +30,16 @@
     .secondary { flex: 1 1 auto; }
     input { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-width: 0; }
     label { font-size: 14px; color: var(--muted); display: grid; gap: 4px; }
-    .fields { display: grid; grid-template-columns: 7em 1fr; gap: 8px; margin-top: 12px; }
+    .fields { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 8px; margin-top: 12px; }
+    .fields input { width: 100%; }
+    fieldset { min-width: 0; }
+    header span { overflow-wrap: anywhere; }
+    .stops { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 0 0 12px; padding: 0; }
+    .stops label { display: block; }
+    .stops input { position: absolute; opacity: 0; }
+    .stops span { display: block; padding: 10px; text-align: center; font-weight: 600; color: var(--muted); cursor: pointer; }
+    .stops input:checked + span { background: var(--ink); color: var(--card); }
+    .stops input:focus-visible + span { outline: 2px solid var(--info); outline-offset: -2px; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
     .stat b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -58,12 +68,16 @@
 
     <section class="card" aria-labelledby="log-title">
       <h2 id="log-title">What you see</h2>
+      <fieldset class="stops"><legend class="muted" style="position:absolute;left:-9999px">Where are you?</legend>
+        <label><input type="radio" name="stop" value="camera" checked><span>BEI corner (camera)</span></label>
+        <label><input type="radio" name="stop" value="fehren"><span>Fehren</span></label>
+      </fieldset>
       <div class="row">
         <button class="primary" type="button" data-kind="bus">I see a bus</button>
         <button class="secondary" type="button" data-kind="no-bus">Camera alerted, no bus</button>
       </div>
       <div class="fields">
-        <label>Minutes ago<input id="minutes" type="number" inputmode="numeric" min="0" max="240" value="0"></label>
+        <label>Time (blank = now)<input id="time" type="time"></label>
         <label>Note<input id="note" type="text" maxlength="500" placeholder="Optional, e.g. which bus or where"></label>
       </div>
       <p class="muted" id="logged" role="status"></p>
@@ -90,7 +104,7 @@
       const delta = s => s === 0 ? 'same moment' : `${Math.abs(s) >= 60 ? `${Math.floor(Math.abs(s) / 60)}m ${Math.abs(s) % 60}s` : `${Math.abs(s)}s`} ${s < 0 ? 'earlier' : 'later'}`;
       const labels = {
         'camera-caught': ['Camera caught it', 'go'], 'camera-missed': ['Camera missed it', 'bad'],
-        'false-alarm': ['False alarm', 'bad'], 'no-alert': ['No alert to match', 'muted'],
+        'false-alarm': ['False alarm', 'bad'], 'no-alert': ['No alert to match', 'muted'], 'at-fehren': ['At Fehren', 'info'],
         confirmed: ['Confirmed by you', 'go'], unchecked: ['Not checked', 'muted'],
       };
       let data = null, skew = 0;
@@ -121,7 +135,7 @@
         const count = (list, verdict) => list.filter(item => item.verdict === verdict).length;
         $('stats').replaceChildren(...[
           ['Camera', cams.length], ['Your reports', obs.length], ['Caught', count(obs, 'camera-caught')],
-          ['Missed', count(obs, 'camera-missed')], ['False alarms', count(obs, 'false-alarm')], ['Unchecked', count(cams, 'unchecked')],
+          ['Missed', count(obs, 'camera-missed')], ['False alarms', count(obs, 'false-alarm')], ['Unchecked', count(cams, 'unchecked')], ['At Fehren', count(obs, 'at-fehren')],
         ].map(([label, value]) => {const div = document.createElement('div'); div.className = 'stat'; div.innerHTML = '<b></b><span class="muted"></span>'; div.firstChild.textContent = value; div.lastChild.textContent = label; return div;}));
 
         const rows = [
@@ -144,7 +158,7 @@
             const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete';
             remove.addEventListener('click', () => removeObservation(o.id, remove));
             const actions = document.createElement('td'); actions.append(remove);
-            tr.append(cell(clock(at), 'time'), cell(o.kind === 'bus' ? 'You: bus' : 'You: no bus'), result, actions);
+            tr.append(cell(clock(at), 'time'), cell(`You: ${o.kind === 'bus' ? 'bus' : 'no bus'}${o.stop === 'fehren' ? ' at Fehren' : ''}`), result, actions);
           } else {
             result.append(badge(s.verdict));
             if (s.duplicateOf) result.append(' repeat alert');
@@ -174,10 +188,16 @@
       async function log(kind, button) {
         button.disabled = true;
         try {
-          const minutesAgo = Math.max(0, Math.min(240, Number($('minutes').value) || 0));
-          const entry = await api('/api/debug/observations', {method: 'POST', body: JSON.stringify({kind, minutesAgo, note: $('note').value})});
-          $('logged').textContent = `Logged "${kind === 'bus' ? 'bus' : 'no bus'}" at ${clock(entry.observedAt)}.`;
-          $('minutes').value = 0; $('note').value = '';
+          const stop = document.querySelector('[name="stop"]:checked').value;
+          let observedAt;
+          if ($('time').value) {
+            const [hours, minutes] = $('time').value.split(':').map(Number);
+            const at = new Date(); at.setHours(hours, minutes, 0, 0);
+            observedAt = at.toISOString();
+          }
+          const entry = await api('/api/debug/observations', {method: 'POST', body: JSON.stringify({kind, stop, observedAt, note: $('note').value})});
+          $('logged').textContent = `Logged "${kind === 'bus' ? 'bus' : 'no bus'}"${stop === 'fehren' ? ' at Fehren' : ''} at ${clock(entry.observedAt)}.`;
+          $('time').value = ''; $('note').value = '';
           navigator.vibrate?.(30);
           await load();
         } catch (error) {$('message').textContent = error.message;}
@@ -192,7 +212,7 @@
       function csv() {
         const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
         const lines = [
-          ...data.observations.map(o => [o.observedAt, 'manual', o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
+          ...data.observations.map(o => [o.observedAt, `manual-${o.stop}`, o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
           ...data.sightings.map(s => [s.eventAt || s.receivedAt, 'camera', s.duplicateOf ? 'repeat' : 'sighting', s.verdict, '', '', '', '', '', s.id]),
         ].sort((a, b) => a[0].localeCompare(b[0]));
         lines.unshift(['time', 'source', 'kind', 'verdict', 'matched_camera_at', 'delta_seconds', 'note', 'feed_status_when_logged', 'camera_latest_when_logged', 'id']);

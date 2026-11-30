@@ -1,3 +1,4 @@
+process.env.BUSTRACKR_EMAIL_KEY ??= Buffer.alloc(32, 7).toString('base64');
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
