@@ -14,6 +14,8 @@ import {createWaitlist, waitlistRoutes} from './waitlist.mjs';
 import {createFeedbackLog, feedbackRoutes} from './feedback.mjs';
 import {accountsPath, openAccounts, pilotSiteUrl, sessionRoutes} from './accounts.mjs';
 import {createMailer} from './email.mjs';
+import {passkeyRoutes} from './passkeys.mjs';
+import {adminEmails, debugRoutes, observationsPath, openObservations} from './debug.mjs';
 
 const sample = process.argv.includes('--sample');
 const once = process.argv.includes('--once');
@@ -88,11 +90,17 @@ const handleNotifications=notificationRoutes(notifications || unavailableNotific
 const waitlist=!sample && process.env.RESEND_API_KEY?.trim() && process.env.WAITLIST_SEGMENT_ID?.trim() && process.env.WAITLIST_FROM?.trim()
   ?createWaitlist({apiKey:process.env.RESEND_API_KEY,segmentId:process.env.WAITLIST_SEGMENT_ID,from:process.env.WAITLIST_FROM}):null;
 const handleWaitlist=waitlistRoutes(waitlist,{allowedOrigins});
+if(!sample && !once && !process.env.BUSTRACKR_EMAIL_KEY?.trim()) throw new Error('BUSTRACKR_EMAIL_KEY is not set in .env.server. Refusing to start: member emails are stored encrypted and need this key.');
 let accounts;
 try {if(!sample && !once)accounts=openAccounts(accountsPath(process.env));}
-catch {console.error('Account storage unavailable; pilot sign-in is closed.');}
+catch (error) {if(/BUSTRACKR_EMAIL_KEY/.test(error.message))throw error;console.error('Account storage unavailable; pilot sign-in is closed.');}
 const mailer=!sample && process.env.RESEND_API_KEY?.trim() && process.env.WAITLIST_FROM?.trim()?createMailer({apiKey:process.env.RESEND_API_KEY,from:process.env.WAITLIST_FROM}):null;
 const handleSession=sessionRoutes({accounts,mailer,sample,allowedOrigins,siteUrl:pilotSiteUrl(process.env)});
+const handlePasskeys=passkeyRoutes({accounts,allowedOrigins,siteUrl:pilotSiteUrl(process.env)});
+let observations;
+try {if(accounts)observations=openObservations(observationsPath(process.env));}
+catch {console.error('Observation storage unavailable; the debug panel is read-only.');}
+const handleDebug=debugRoutes({accounts,observations,admins:adminEmails(process.env),allowedOrigins,feed:()=>payload(),events:()=>state.events});
 const dashboard=process.env.SIGHTINGS_UMAMI_URL && process.env.SIGHTINGS_UMAMI_WEBSITE?
   dashboardSync(history,umamiSink({url:process.env.SIGHTINGS_UMAMI_URL,website:process.env.SIGHTINGS_UMAMI_WEBSITE})):null;
 function maintainHistory() {
@@ -119,7 +127,9 @@ const server = createServer(async (req,res)=>{
   res.setHeader('Vary','Origin'); res.setHeader('Cache-Control','no-store'); res.setHeader('Content-Type','application/json');
   if (await handleNotifications(req,res)) return;
   if (await handleWaitlist(req,res)) return;
+  if (await handlePasskeys(req,res)) return;
   if (await handleSession(req,res)) return;
+  if (await handleDebug(req,res)) return;
   if (await handleFeedback(req,res)) return;
   if (req.method === 'GET' && req.url === '/api/health') {res.end(JSON.stringify({status:missing.length?'needs_configuration':payload().status,storage:'local',missing}));return;}
   if (req.method === 'POST' && req.url === '/api/resend/inbound') {

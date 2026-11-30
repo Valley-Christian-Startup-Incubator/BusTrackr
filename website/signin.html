@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · BusTrackr</title>
-  <meta name="description" content="Pilot members sign in to the BusTrackr map with a link sent to their email.">
+  <meta name="description" content="Pilot members sign in to the BusTrackr map with a passkey or a link sent to their email.">
   <meta name="theme-color" content="#ffffff">
   <meta name="robots" content="noindex">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Bodoni:wght@400;500&family=Montserrat:wght@300;400;500;600;700&display=swap">
   <link rel="stylesheet" href="style.b3c5fe676597a06d.css">
-  <script defer src="analytics.4b9ad5f8b6758a98.js"></script>
+  <script defer src="analytics.dc926758c3d42e2c.js"></script>
 </head>
 <body>
   <a data-analytics="skip_main" class="skip" href="#main">Skip to content</a>
@@ -29,16 +29,29 @@
     <div class="doc-head">
       <div class="wrap">
         <h1>Sign in</h1>
-        <p class="lede">The map is open to pilot members for now. Enter the email you were invited with and we'll send you a sign-in link.</p>
+        <p class="lede" id="signin-lede">The map is open to pilot members for now. Sign in with a passkey, or enter the email you were invited with and we'll send you a sign-in link.</p>
+        <div class="pilot-form" id="passkey-signin" hidden>
+          <div class="pilot-row">
+            <button data-analytics="signin_passkey" class="button" type="button" id="passkey-button">Sign in with a passkey</button>
+          </div>
+        </div>
         <form class="pilot-form signin-form" id="signin">
           <label for="signin-email">Email</label>
           <div class="pilot-row">
-            <input id="signin-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" required>
+            <input id="signin-email" name="email" type="email" autocomplete="email webauthn" inputmode="email" maxlength="254" required>
             <button data-analytics="signin_send" class="button" type="submit">Email me a link</button>
           </div>
           <p class="pilot-status" id="signin-status" role="status"></p>
           <p class="pilot-note">Not in the pilot yet? <a data-analytics="signin_waitlist" href="/#waitlist">Join the waitlist</a></p>
         </form>
+        <div class="pilot-form" id="signed-in" hidden>
+          <p>Add a passkey and this device signs you in with Face ID, Touch ID, or your screen lock. No more email links.</p>
+          <div class="pilot-row">
+            <button data-analytics="passkey_add" class="button" type="button" id="passkey-add">Add a passkey</button>
+            <a data-analytics="signin_open_map" class="button secondary" href="/app" id="signed-in-continue">Open the map</a>
+          </div>
+          <p class="pilot-status" id="passkey-status" role="status"></p>
+        </div>
       </div>
     </div>
   </main>
@@ -61,25 +74,95 @@
   <script src="site.3e837ac6a9c78e81.js"></script>
   <script>
     (() => {
-      const form = document.getElementById('signin');
-      const status = document.getElementById('signin-status');
-      const button = form.querySelector('button');
-      if (new URLSearchParams(location.search).get('error') === 'expired') status.textContent = 'That sign-in link has expired or was already used. Enter your email to get a new one.';
+      const $ = id => document.getElementById(id);
+      const form = $('signin'), status = $('signin-status'), button = form.querySelector('button');
+      const params = new URLSearchParams(location.search);
+      const next = /^\/(?!\/)/.test(params.get('next') || '') ? params.get('next') : '/app';
+      const passkeys = Boolean(window.PublicKeyCredential && navigator.credentials);
+      const bytes = value => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+      const text = buffer => buffer && btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const offline = error => error.name === 'TimeoutError' || error instanceof TypeError;
+      async function post(path, body = {}) {
+        const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', accept: 'application/json'}, body: JSON.stringify(body), signal: AbortSignal.timeout(20000)});
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Something went wrong. Try again.');
+        return result;
+      }
+      function credentialJSON(credential) {
+        const r = credential.response;
+        return {id: credential.id, rawId: text(credential.rawId), type: credential.type, authenticatorAttachment: credential.authenticatorAttachment,
+          clientExtensionResults: credential.getClientExtensionResults(),
+          response: r.attestationObject
+            ? {clientDataJSON: text(r.clientDataJSON), attestationObject: text(r.attestationObject), transports: r.getTransports?.() ?? []}
+            : {clientDataJSON: text(r.clientDataJSON), authenticatorData: text(r.authenticatorData), signature: text(r.signature), userHandle: text(r.userHandle)}};
+      }
+
+      // Autofill passkey sign-in waits on the email field; the button cancels it before asking directly.
+      let pending = null;
+      async function passkeySignIn(mediation) {
+        pending?.abort();
+        const controller = pending = new AbortController();
+        const options = await post('/api/session/passkey/login-options');
+        const credential = await navigator.credentials.get({mediation, signal: controller.signal, publicKey: {
+          challenge: bytes(options.challenge), rpId: options.rpId, timeout: options.timeout, userVerification: options.userVerification, allowCredentials: []}});
+        if (!credential) return;
+        status.textContent = 'Signing in…';
+        await post('/api/session/passkey/login', credentialJSON(credential));
+        window.BusTrackrAnalytics?.track('signin_passkey');
+        location.replace(next);
+      }
+      const passkeyFailed = error => {
+        if (error.name === 'AbortError') return;
+        status.textContent = error.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled. Try again, or use your email.' : offline(error) ? "We couldn't reach the server. Check your connection and try again." : error.message;
+      };
+
+      async function addPasskey() {
+        const note = $('passkey-status'), add = $('passkey-add');
+        add.disabled = true;
+        note.textContent = '';
+        try {
+          const options = await post('/api/session/passkey/register-options');
+          const credential = await navigator.credentials.create({publicKey: {...options, challenge: bytes(options.challenge),
+            user: {...options.user, id: bytes(options.user.id)}, excludeCredentials: options.excludeCredentials.map(c => ({...c, id: bytes(c.id)}))}});
+          await post('/api/session/passkey/register', credentialJSON(credential));
+          window.BusTrackrAnalytics?.track('passkey_added');
+          note.textContent = 'Passkey saved. Next time, tap "Sign in with a passkey".';
+          add.hidden = true;
+          $('signed-in-continue').classList.remove('secondary');
+        } catch (error) {
+          note.textContent = error.name === 'InvalidStateError' ? 'This device already has a passkey for your account.' : error.name === 'NotAllowedError' ? 'Passkey setup was cancelled.' : offline(error) ? "We couldn't reach the server. Try again." : error.message;
+        } finally {add.disabled = false;}
+      }
+
+      function showSignedIn(email) {
+        $('signin-lede').textContent = `You're signed in as ${email}.`;
+        form.hidden = true;
+        $('passkey-signin').hidden = true;
+        $('signed-in').hidden = false;
+        $('signed-in-continue').href = next;
+        $('passkey-add').addEventListener('click', addPasskey);
+      }
+
+      if (params.get('error') === 'expired') status.textContent = 'That sign-in link has expired or was already used. Enter your email to get a new one.';
+      fetch('/api/session', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(session => {
+        if (session?.email && passkeys) return showSignedIn(session.email);
+        if (session?.email || params.get('signedin')) return location.replace(next);
+        if (!passkeys) return;
+        $('passkey-signin').hidden = false;
+        $('passkey-button').addEventListener('click', () => passkeySignIn('optional').catch(passkeyFailed));
+        PublicKeyCredential.isConditionalMediationAvailable?.().then(ok => ok && passkeySignIn('conditional').catch(passkeyFailed));
+      });
+
       form.addEventListener('submit', async event => {
         event.preventDefault();
         button.disabled = true;
         status.textContent = 'Sending…';
         try {
-          const response = await fetch('/api/session/link', {
-            method: 'POST', headers: {'Content-Type': 'application/json', accept: 'application/json'},
-            body: JSON.stringify({email: form.email.value}), signal: AbortSignal.timeout(20000),
-          });
-          const body = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(body.error || "We couldn't send a link right now. Try again in a minute.");
+          await post('/api/session/link', {email: form.email.value});
           status.textContent = 'Check your inbox. The link works once and expires in 15 minutes.';
           window.BusTrackrAnalytics?.track('signin_link_sent');
         } catch (error) {
-          status.textContent = error.name === 'TimeoutError' || error instanceof TypeError ? "We couldn't reach the server. Check your connection and try again." : error.message;
+          status.textContent = offline(error) ? "We couldn't reach the server. Check your connection and try again." : error.message;
         } finally {
           button.disabled = false;
         }

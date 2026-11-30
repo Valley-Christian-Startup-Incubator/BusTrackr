@@ -13,3 +13,5 @@ Camera observations and estimates for the Fehren–Skyway shuttle.
 **Estimate**: A prediction anchored to a learned run or camera event, distinct from an observed position.
 
 **Service date**: The local calendar date in America/Los_Angeles on which a learned run is expected.
+
+**Manual observation**: A pilot admin's own report from the stop, logged on `/debug`, that a bus was there or that a camera alert had no bus. It is ground truth for checking camera events, not a camera event itself.

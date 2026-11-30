@@ -10,7 +10,7 @@ test('unconfigured production worker serves health, hides estimates and rejects 
  const probe=createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));
  const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
  const dir=await mkdtemp(join(tmpdir(),'bustrackr-config-'));
- const env={...process.env,ALERT_PORT:String(port),ALERT_HOST:'127.0.0.1',ALERT_STATE_FILE:join(dir,'state.json')};
+ const env={...process.env,ALERT_PORT:String(port),ALERT_HOST:'127.0.0.1',ALERT_STATE_FILE:join(dir,'state.json'),BUSTRACKR_EMAIL_KEY:Buffer.alloc(32,7).toString('base64')};
  for(const name of ['RESEND_API_KEY','RESEND_WEBHOOK_SECRET','RESEND_WEBHOOK_ID','RESEND_WEBHOOK_URL','RESEND_INBOUND_ADDRESS','CAMERA_SENDER','CAMERA_MARKER']) delete env[name];
  const child=spawn(process.execPath,['server/index.mjs'],{env,stdio:'ignore'});
  try {

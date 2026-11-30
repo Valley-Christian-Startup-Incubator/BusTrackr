@@ -36,7 +36,7 @@ test('actual inbound HTTP server persists, retries, survives restart and retains
   let child;
   async function start() {
     child=spawn(process.execPath,['--import',preload,'server/index.mjs'],{stdio:'pipe',env:{...process.env,
-      RESEND_API_KEY:'test-only',RESEND_WEBHOOK_SECRET:secret,RESEND_WEBHOOK_ID:'test-hook',RESEND_WEBHOOK_URL:webhookUrl,
+      BUSTRACKR_EMAIL_KEY:Buffer.alloc(32,7).toString('base64'),RESEND_API_KEY:'test-only',RESEND_WEBHOOK_SECRET:secret,RESEND_WEBHOOK_ID:'test-hook',RESEND_WEBHOOK_URL:webhookUrl,
       RESEND_INBOUND_ADDRESS:recipient,RESEND_HEALTH_SECONDS:'5',CAMERA_SENDER:mail.from,CAMERA_MARKER:'BEI Bus has arrived.',
       ALERT_PORT:String(port),ALERT_HOST:'127.0.0.1',ALERT_STATE_FILE:join(dir,'state.json'),
     }});

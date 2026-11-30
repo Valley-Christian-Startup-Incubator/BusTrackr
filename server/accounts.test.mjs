@@ -1,3 +1,4 @@
+process.env.BUSTRACKR_EMAIL_KEY ??= Buffer.alloc(32, 7).toString('base64');
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -50,11 +51,13 @@ test('a pilot member signs in from the emailed link, stays signed in, and signs 
 
   const verified = await app.verify(url);
   assert.equal(verified.status, 303);
-  assert.equal(verified.headers.get('location'), '/app');
+  assert.equal(verified.headers.get('location'), '/signin?signedin=1', 'the member is offered a passkey before the map');
   const cookie = verified.headers.get('set-cookie');
-  assert.match(cookie, /^bt_session=[\w-]{43}; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=7776000$/);
+  assert.match(cookie, /^bt_session=[\w-]{43}; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=34560000$/);
   const session = cookie.split(';')[0];
-  assert.deepEqual(await (await app.session(session)).json(), {email: 'rider@example.com'});
+  const checked = await app.session(session);
+  assert.deepEqual(await checked.json(), {email: 'rider@example.com'});
+  assert.equal(checked.headers.get('set-cookie'), cookie, 'each visit renews the cookie');
   assert.equal((await app.session()).status, 401);
   assert.equal((await app.session('bt_session=' + 'x'.repeat(43))).status, 401);
 
@@ -72,12 +75,12 @@ test('a sign-in link works once, even when clicked twice at the same time', asyn
   await app.link('rider@example.com');
   const url = linkIn(app.sent[0].body);
   const clicks = await Promise.all([app.verify(url), app.verify(url)]);
-  assert.deepEqual(clicks.map(click => click.headers.get('location')).sort(), ['/app', '/signin?error=expired']);
+  assert.deepEqual(clicks.map(click => click.headers.get('location')).sort(), ['/signin?error=expired', '/signin?signedin=1']);
   assert.equal(clicks.filter(click => click.headers.get('set-cookie')).length, 1);
   assert.equal((await app.verify(url)).headers.get('location'), '/signin?error=expired');
 });
 
-test('links expire after 15 minutes and sessions after 90 days', async t => {
+test('links expire after 15 minutes and sessions never do', async t => {
   const app = await pilot(t);
   await app.link('rider@example.com');
   app.clock.now += 15 * 60_000;
@@ -88,10 +91,8 @@ test('links expire after 15 minutes and sessions after 90 days', async t => {
   await app.link('rider@example.com');
   app.clock.now += 14 * 60_000;
   const session = (await app.verify(linkIn(app.sent[1].body))).headers.get('set-cookie').split(';')[0];
-  app.clock.now += 90 * 86_400_000 - 1;
+  app.clock.now += 5 * 365 * 86_400_000;
   assert.equal((await app.session(session)).status, 200);
-  app.clock.now += 1;
-  assert.equal((await app.session(session)).status, 401);
 });
 
 test('people outside the pilot are pointed to the waitlist and get no email', async t => {
