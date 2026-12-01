@@ -28,7 +28,7 @@ export function resendApi(apiKey, fetchImpl = fetch) {
     const response = await fetchImpl(`https://api.resend.com${path}`, {
       headers: {Authorization: `Bearer ${apiKey}`}, signal: AbortSignal.timeout(15_000), redirect: 'error',
     });
-    if (!response.ok) {await response.body?.cancel(); throw new Error('Resend request failed');}
+    if (!response.ok) {await response.body?.cancel(); throw Object.assign(new Error(`Resend request failed with HTTP ${response.status}`), {status: response.status});}
     return JSON.parse(await boundedText(response.body, 2_000_000));
   };
 }
@@ -36,9 +36,12 @@ export async function checkReceiver(api, config) {
   const webhook = await api(`/webhooks/${encodeURIComponent(config.webhookId)}`);
   if (webhook.status !== 'enabled' || webhook.endpoint !== config.webhookUrl ||
       !webhook.events?.includes('email.received') || webhook.signing_secret !== config.webhookSecret) {
-    throw new Error('Resend webhook configuration does not match this receiver');
+    throw Object.assign(new Error('Resend webhook configuration does not match this receiver'), {misconfigured: true});
   }
 }
+// A wrong webhook or a rejected key will not fix itself, so it marks the feed down at once.
+// Timeouts, network errors, rate limits and Resend outages are left to the 90-second staleness rule.
+export const isConfigurationError = error => Boolean(error?.misconfigured) || (error?.status >= 400 && error.status < 500 && error.status !== 429);
 export async function receivedAlert(input, config, fetchImpl = fetch) {
   const mail = emailSchema.parse(input);
   if (!forRecipient(mail.to, config.recipient)) return null;

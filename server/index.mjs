@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {boundedText, checkReceiver, createReceiver, resendApi} from './resend.mjs';
+import {boundedText, checkReceiver, createReceiver, isConfigurationError, resendApi} from './resend.mjs';
 import {PARSER, parseAlert} from './alerts.mjs';
 import {collectorSource, openHistory} from './history.mjs';
 import {dashboardSync, umamiSink} from './dashboard.mjs';
@@ -157,7 +157,12 @@ if (!sample && !missing.length) {
       await checkReceiver(api, config);
       lastCheckedAt=new Date().toISOString();status='connected';
       if (once) console.log('Resend webhook configuration verified.');
-    } catch {status='disconnected';console.error('Resend configuration check failed; check API access and webhook settings.');if(once)process.exitCode=1;}
+    } catch (error) {
+      const configuration=isConfigurationError(error);
+      if (configuration) status='disconnected';
+      console.error(`${new Date().toISOString()} Resend configuration check failed (${error.cause?.code || error.name}: ${error.message})${configuration ? '; check API access and webhook settings' : '; will retry'}.`);
+      if(once)process.exitCode=1;
+    }
     if (once || stopping) break;
     try {await delay(interval*1000,undefined,{signal:abort.signal});} catch {break;}
   }

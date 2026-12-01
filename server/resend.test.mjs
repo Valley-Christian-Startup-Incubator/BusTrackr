@@ -6,7 +6,7 @@ import {Webhook} from 'svix';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {boundedText, checkReceiver, createReceiver, receivedAlert, resendApi} from './resend.mjs';
+import {boundedText, checkReceiver, createReceiver, isConfigurationError, receivedAlert, resendApi} from './resend.mjs';
 import {openHistory} from './history.mjs';
 
 const secret = `whsec_${randomBytes(32).toString('base64')}`;
@@ -76,6 +76,18 @@ test('health check requires enabled matching endpoint, subscription and signing 
   const webhook={status:'enabled',endpoint:config.webhookUrl,events:['email.received'],signing_secret:secret};
   await checkReceiver(async()=>webhook,config);
   for(const change of [{status:'disabled'},{endpoint:'https://other.example.com'},{events:[]},{signing_secret:'different'}]) await assert.rejects(checkReceiver(async()=>({...webhook,...change}),config));
+});
+test('only a misconfiguration marks the feed down; transient failures wait for staleness', async()=>{
+  const webhook={status:'enabled',endpoint:config.webhookUrl,events:['email.received'],signing_secret:secret};
+  const mismatch=await checkReceiver(async()=>({...webhook,status:'disabled'}),config).catch(error=>error);
+  assert.equal(isConfigurationError(mismatch),true);
+  const failing=status=>resendApi('test',async()=>new Response('{}',{status}))('/webhooks/x').catch(error=>error);
+  assert.equal(isConfigurationError(await failing(401)),true);
+  assert.equal(isConfigurationError(await failing(404)),true);
+  assert.equal(isConfigurationError(await failing(429)),false);
+  assert.equal(isConfigurationError(await failing(503)),false);
+  assert.equal(isConfigurationError(Object.assign(new TypeError('fetch failed'),{cause:{code:'ECONNRESET'}})),false);
+  assert.equal(isConfigurationError(new DOMException('timed out','TimeoutError')),false);
 });
 test('Resend API uses fixed origin, bearer authentication and bounded responses', async()=>{
   const api=resendApi('test-only',async(url,options)=>{
