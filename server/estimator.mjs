@@ -120,15 +120,15 @@ export function backtest(events, {checkpoint, now = new Date()}) {
     meanErrorMinutes:hits ? round(errorMinutes/hits) : null, windowCoverage:hits ? round(covered/hits) : null};
 }
 
-// Learns how long after a camera sighting the bus reaches each stop, from riders' "bus is here" reports.
+// Learns how long after a camera sighting the bus reaches each stop, from people's "the bus is here" reports.
 // Each day gets one vote (its median), so a rider tapping repeatedly can't outvote the rest, and days far from the others are dropped.
 export function learnTrips(events, reports, {checkpoint, now = new Date()}) {
   const model = learn(events, {checkpoint, now});
   const sightings = sightingsAt(events, checkpoint, now).sort((a,b)=>a.at-b.at);
   const samples = {};
   for (const report of reports) {
-    const at = Date.parse(report.receivedAt);
-    if (report.verdict !== 'arrived' || !destinations[report.stop] || !(at <= now.getTime())) continue;
+    const at = Date.parse(report.observedAt);
+    if (report.kind !== 'arrived' || !destinations[report.stop] || !(at <= now.getTime())) continue;
     const date = serviceDate(new Date(at));
     const before = sightings.filter(s=>s.date===date && s.at<at && at-s.at<=settings.maxTripMinutes*60_000).at(-1);
     if (!before) continue;

@@ -11,11 +11,12 @@ import {dashboardSync, umamiSink} from './dashboard.mjs';
 import {backtest, estimate, serviceDate} from './estimator.mjs';
 import {createNotificationService, notificationDelivery, notificationRoutes} from './notifications.mjs';
 import {createWaitlist, waitlistRoutes} from './waitlist.mjs';
-import {createFeedbackLog, feedbackRoutes} from './feedback.mjs';
+import {feedbackRoutes} from './feedback.mjs';
 import {accountsPath, openAccounts, pilotSiteUrl, sessionRoutes} from './accounts.mjs';
 import {createMailer} from './email.mjs';
 import {passkeyRoutes} from './passkeys.mjs';
-import {adminEmails, debugRoutes, observationsPath, openObservations} from './debug.mjs';
+import {adminEmails, debugRoutes} from './debug.mjs';
+import {openReports, reportsPath} from './reports.mjs';
 
 const sample = process.argv.includes('--sample');
 const once = process.argv.includes('--once');
@@ -38,6 +39,9 @@ const history = openHistory(historyPath, {legacyPath:statePath, collector:{
 }});
 const state = history.state;
 let sampleReports=[];
+let reports;
+try {reports=openReports(reportsPath(process.env));}
+catch {console.error('Report storage unavailable; camera ingestion remains active.');}
 let status = sample ? 'sample' : missing.length ? 'disconnected' : 'connecting';
 let lastCheckedAt = null;
 const port = Number(process.env.ALERT_PORT || 8787);
@@ -59,7 +63,7 @@ if (sample) {
     }
   }
   // Riders reported the bus at Fehren eight minutes after each earlier sample sighting, so the sample learns a trip.
-  sampleReports=state.events.filter(e=>Date.now()-Date.parse(e.eventAt)>86_400_000/2).map(e=>({receivedAt:new Date(Date.parse(e.eventAt)+480_000).toISOString(),verdict:'arrived',stop:'fehren'}));
+  sampleReports=state.events.filter(e=>Date.now()-Date.parse(e.eventAt)>86_400_000/2).map(e=>({observedAt:new Date(Date.parse(e.eventAt)+480_000).toISOString(),kind:'arrived',stop:'fehren'}));
   lastCheckedAt = new Date().toISOString();
 }
 let quality={key:null,value:null};
@@ -72,7 +76,7 @@ function payload() {
   const checkAge=lastCheckedAt ? Date.now()-Date.parse(lastCheckedAt) : Infinity;
   const feedStatus=sample?'sample':status==='connected' && (checkAge>90_000 || !receiver.healthy)?'disconnected':status;
   const now=new Date();
-  const prediction=estimate(state.events,{checkpoint:config.checkpoint,reports:sample?sampleReports:feedback?.reports() ?? [],now,quality:modelQuality(now)});
+  const prediction=estimate(state.events,{checkpoint:config.checkpoint,reports:sample?sampleReports:reports?.arrivals() ?? [],now,quality:modelQuality(now)});
   if (!sample && feedStatus!=='connected') {prediction.marker=null;prediction.status='offline';prediction.reason='Inbound email feed is not current; position estimate hidden.';}
   return {status:feedStatus,lastCheckedAt,latest:state.latest,eventCount:state.events.length,prediction};
 }
@@ -97,10 +101,7 @@ catch (error) {if(/BUSTRACKR_EMAIL_KEY/.test(error.message))throw error;console.
 const mailer=!sample && process.env.RESEND_API_KEY?.trim() && process.env.WAITLIST_FROM?.trim()?createMailer({apiKey:process.env.RESEND_API_KEY,from:process.env.WAITLIST_FROM}):null;
 const handleSession=sessionRoutes({accounts,mailer,sample,allowedOrigins,siteUrl:pilotSiteUrl(process.env)});
 const handlePasskeys=passkeyRoutes({accounts,allowedOrigins,siteUrl:pilotSiteUrl(process.env)});
-let observations;
-try {if(accounts)observations=openObservations(observationsPath(process.env));}
-catch {console.error('Observation storage unavailable; the debug panel is read-only.');}
-const handleDebug=debugRoutes({accounts,observations,admins:adminEmails(process.env),allowedOrigins,feed:()=>payload(),events:()=>state.events,reports:()=>feedback?.reports() ?? []});
+const handleDebug=debugRoutes({accounts,reports,admins:adminEmails(process.env),allowedOrigins,feed:()=>payload(),events:()=>state.events});
 const dashboard=process.env.SIGHTINGS_UMAMI_URL && process.env.SIGHTINGS_UMAMI_WEBSITE?
   dashboardSync(history,umamiSink({url:process.env.SIGHTINGS_UMAMI_URL,website:process.env.SIGHTINGS_UMAMI_WEBSITE})):null;
 function maintainHistory() {
@@ -110,12 +111,8 @@ function maintainHistory() {
 }
 const historyTimer=once?null:setInterval(maintainHistory,60_000);
 if(!once)maintainHistory();
-let feedback;
-try {
-  feedback=await createFeedbackLog({path:process.env.FEEDBACK_FILE || `${statePath}.feedback.jsonl`,
-    prediction:()=>payload().prediction,commit:process.env.BUSTRACKR_COMMIT || null});
-} catch {console.error('Feedback storage unavailable; camera ingestion remains active.');}
-const handleFeedback=feedbackRoutes(feedback || {record:async()=>{throw new Error('Feedback storage unavailable');}},{allowedOrigins});
+const handleFeedback=feedbackRoutes(reports || {add(){throw new Error('Report storage unavailable');}},
+  {prediction:()=>payload().prediction,commit:process.env.BUSTRACKR_COMMIT || null,allowedOrigins});
 let notifying=false;
 const notificationTimer=!once && !sample && notifications && (delivery.config.expo || delivery.config.webPushPublicKey)?setInterval(()=>{
   if(notifying)return;

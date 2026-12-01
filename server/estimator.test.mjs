@@ -87,7 +87,7 @@ test('follows a schedule change as recent days outweigh old ones', ()=>{
   assert.ok(minutesBetween(result.nextCrossingAt, pacific('2026-11-02','15:40').toISOString()) < 2, result.nextCrossingAt);
 });
 
-const report = (date, time, stop = 'fehren', verdict = 'arrived') => ({receivedAt:new Date(scheduledTime(date, time.slice(0,5)) + Number(time.slice(6) || 0)*1000).toISOString(), verdict, stop});
+const report = (date, time, stop = 'fehren', kind = 'arrived') => ({observedAt:new Date(scheduledTime(date, time.slice(0,5)) + Number(time.slice(6) || 0)*1000).toISOString(), kind, stop});
 // Riders at Fehren report the bus about 8 minutes after each Monday to Thursday sighting in the first week.
 const fehrenReports = () => [report('2026-10-19','15:18:30'), report('2026-10-20','15:19:40'), report('2026-10-21','15:20:00'), report('2026-10-22','15:21:30')];
 
