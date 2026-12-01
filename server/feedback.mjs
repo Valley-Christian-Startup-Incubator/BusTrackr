@@ -19,7 +19,7 @@ export async function createFeedbackLog({path, prediction, commit=null, now=()=>
   // A crash mid-append leaves a partial last line: skip it, and start the next record on a fresh line.
   const entries = text.split('\n').flatMap(line=>{try {return [JSON.parse(line)];} catch {return [];}});
   const ids = new Set(entries.map(entry=>entry.id));
-  const reports = entries.map(({receivedAt,verdict,stop})=>({receivedAt,verdict,stop:stop ?? null}));
+  const reports = entries.map(({id,receivedAt,verdict,view,stop})=>({id,receivedAt,verdict,view,stop:stop ?? null}));
   let separator = text && !text.endsWith('\n') ? '\n' : '';
   let queue = Promise.resolve();
   return {
@@ -33,7 +33,7 @@ export async function createFeedbackLog({path, prediction, commit=null, now=()=>
         const entry = {id,receivedAt:now().toISOString(),verdict,view,stop,collector:{commit,release},prediction:prediction()};
         await mkdir(dirname(path),{recursive:true});
         await appendFile(path,separator+JSON.stringify(entry)+'\n',{mode:0o600});
-        separator = '';ids.add(id);reports.push({receivedAt:entry.receivedAt,verdict,stop});
+        separator = '';ids.add(id);reports.push({id,receivedAt:entry.receivedAt,verdict,view,stop});
         return {id};
       });
       queue = result.catch(()=>{});

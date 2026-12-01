@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openAccounts} from './accounts.mjs';
 import {debugRoutes, openObservations, reconcile} from './debug.mjs';
+import {createFeedbackLog} from './feedback.mjs';
 
 const at = (time, extra = {}) => ({id: `cam-${time}`, eventAt: `2026-11-30T${time}:00.000Z`, ...extra});
 const seen = (time, kind = 'arrived', stop = 'camera') => ({id: `you-${time}`, kind, stop, observedAt: `2026-11-30T${time}:00.000Z`});
@@ -38,14 +39,15 @@ async function panel(t) {
   for (const email of ['owner@example.com', 'rider@example.com']) accounts.approve(email);
   const cookie = email => `bt_session=${accounts.signIn(accounts.issueLoginToken(email))}`;
   const events = [at('15:58'), at('10:00')];
-  const routes = debugRoutes({accounts, observations, admins: ['owner@example.com'], now, events: () => events,
+  const feedback = await createFeedbackLog({path: join(dir, 'feedback.jsonl'), prediction: () => null, now});
+  const routes = debugRoutes({accounts, observations, admins: ['owner@example.com'], now, events: () => events, reports: feedback.reports,
     feed: () => ({status: 'connected', latest: events[0]}), allowedOrigins: ['https://bustrackr.example']});
   const server = createServer(async (req, res) => {if (!await routes(req, res)) {res.writeHead(404); res.end();}});
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {await new Promise(resolve => server.close(resolve)); accounts.close(); observations.close(); await rm(dir, {recursive: true, force: true});});
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
-    owner: cookie('owner@example.com'), rider: cookie('rider@example.com'), tick: ms => {clock += ms;},
+    feedback, owner: cookie('owner@example.com'), rider: cookie('rider@example.com'), tick: ms => {clock += ms;},
     call: (path, cookie, options = {}) => fetch(base + path, {...options, headers: {'Content-Type': 'application/json', ...options.headers, ...(cookie ? {Cookie: cookie} : {})}}),
   };
 }
@@ -79,4 +81,17 @@ test('an admin logs what they see, it is reconciled with the camera, and a mista
   assert.equal((await app.call('/api/debug/observations', app.owner, {method: 'POST', headers: {Origin: 'https://evil.example'}, body: '{"kind":"arrived"}'})).status, 403);
   assert.equal((await app.call(`/api/debug/observations/${entry.id}`, app.owner, {method: 'DELETE'})).status, 200);
   assert.equal((await (await app.call('/api/debug', app.owner)).json()).observations.length, 1);
+});
+
+test('a rider tapping "the bus is here" shows up in the timeline as that same report, matched to the camera', async t => {
+  const app = await panel(t);
+  const id = crypto.randomUUID();
+  await app.feedback.record({id, verdict: 'arrived', view: 'simple'});
+  await app.feedback.record({id, verdict: 'arrived', view: 'simple'});
+  await app.feedback.record({id: crypto.randomUUID(), verdict: 'wrong', view: 'map'});
+  const data = await (await app.call('/api/debug', app.owner)).json();
+  assert.deepEqual(data.observations.map(o => [o.id, o.source, o.view, o.kind, o.stop, o.verdict, o.match?.id]),
+    [[id, 'rider', 'simple', 'arrived', 'camera', 'camera-caught', 'cam-15:58']], 'a retried tap is one row, and "looks wrong" is not a stop report');
+  assert.equal(data.sightings.find(s => s.id === 'cam-15:58').verdict, 'confirmed');
+  assert.equal((await app.call(`/api/debug/observations/${id}`, app.owner, {method: 'DELETE'})).status, 404, 'rider reports are not deletable from the panel');
 });

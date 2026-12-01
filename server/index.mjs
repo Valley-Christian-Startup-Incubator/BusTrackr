@@ -100,7 +100,7 @@ const handlePasskeys=passkeyRoutes({accounts,allowedOrigins,siteUrl:pilotSiteUrl
 let observations;
 try {if(accounts)observations=openObservations(observationsPath(process.env));}
 catch {console.error('Observation storage unavailable; the debug panel is read-only.');}
-const handleDebug=debugRoutes({accounts,observations,admins:adminEmails(process.env),allowedOrigins,feed:()=>payload(),events:()=>state.events});
+const handleDebug=debugRoutes({accounts,observations,admins:adminEmails(process.env),allowedOrigins,feed:()=>payload(),events:()=>state.events,reports:()=>feedback?.reports() ?? []});
 const dashboard=process.env.SIGHTINGS_UMAMI_URL && process.env.SIGHTINGS_UMAMI_WEBSITE?
   dashboardSync(history,umamiSink({url:process.env.SIGHTINGS_UMAMI_URL,website:process.env.SIGHTINGS_UMAMI_WEBSITE})):null;
 function maintainHistory() {
