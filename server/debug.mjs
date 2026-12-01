@@ -45,6 +45,10 @@ export function openObservations(path, {now = () => new Date()} = {}) {
   };
 }
 
+// A rider's "the bus is here" with no stop comes from Simple mode, which treats it as the camera corner.
+const riderReport = report => ({id: report.id, source: 'rider', view: report.view, kind: report.verdict === 'arrived' ? 'arrived' : 'no-bus',
+  stop: report.stop === 'fehren' ? 'fehren' : 'camera', observedAt: report.receivedAt, note: ''});
+
 const eventTime = event => Date.parse(event.eventAt || event.receivedAt);
 
 const dwellLimitMs = 2 * 3_600_000;
@@ -86,7 +90,7 @@ export function reconcile(observations, events, windowMs = matchWindowMs) {
   };
 }
 
-export function debugRoutes({accounts, observations, admins, feed, events, allowedOrigins = [], now = () => new Date()}) {
+export function debugRoutes({accounts, observations, admins, feed, events, reports = () => [], allowedOrigins = [], now = () => new Date()}) {
   return async (req, res) => {
     const {pathname} = new URL(req.url, 'http://localhost');
     if (pathname !== '/api/debug' && !pathname.startsWith('/api/debug/')) return false;
@@ -101,7 +105,9 @@ export function debugRoutes({accounts, observations, admins, feed, events, allow
     if (req.method === 'GET' && pathname === '/api/debug') {
       const since = new Date(now().getTime() - historyDays * 86_400_000).toISOString();
       const recent = events().filter(event => (event.eventAt || event.receivedAt) >= since);
-      return respond(200, {email, now: now().toISOString(), matchWindowSeconds: matchWindowMs / 1000, feed: feed(), ...reconcile(observations.since(since), recent)});
+      // "Looks wrong" is about the map estimate, not a bus at a stop, so it has nothing to reconcile.
+      const riders = reports().filter(report => report.receivedAt >= since && report.verdict !== 'wrong').map(riderReport);
+      return respond(200, {email, now: now().toISOString(), matchWindowSeconds: matchWindowMs / 1000, feed: feed(), ...reconcile([...observations.since(since), ...riders], recent)});
     }
     if (req.method === 'POST' && pathname === '/api/debug/observations') {
       let input;

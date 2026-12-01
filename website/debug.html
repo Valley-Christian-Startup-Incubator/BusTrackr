@@ -106,6 +106,7 @@
       const ago = ms => ms < 60_000 ? `${Math.floor(ms / 1000)}s ago` : ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min ago` : ms < 86_400_000 ? `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms % 3_600_000 / 60_000)} min ago` : `${Math.floor(ms / 86_400_000)} days ago`;
       const kinds = {arrived: 'arrived', left: 'left', 'no-bus': 'no bus'};
       const stops = {camera: 'BEI corner', fehren: 'Fehren'};
+      const views = {simple: 'Simple', map: 'Map'};
       const duration = s => s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
       const delta = s => s === 0 ? 'same moment' : `${Math.abs(s) >= 60 ? `${Math.floor(Math.abs(s) / 60)}m ${Math.abs(s) % 60}s` : `${Math.abs(s)}s`} ${s < 0 ? 'earlier' : 'later'}`;
       const labels = {
@@ -141,7 +142,7 @@
         const obs = data.observations.filter(isToday), cams = data.sightings.filter(isToday);
         const count = (list, verdict) => list.filter(item => item.verdict === verdict).length;
         $('stats').replaceChildren(...[
-          ['Camera', cams.length], ['Your reports', obs.length], ['Caught', count(obs, 'camera-caught')],
+          ['Camera', cams.length], ['Reports', obs.length], ['Caught', count(obs, 'camera-caught')],
           ['Missed', count(obs, 'camera-missed')], ['False alarms', count(obs, 'false-alarm')], ['Unchecked', count(cams, 'unchecked')],
           ['Fehren arrivals', count(obs, 'at-fehren')], ['Departures', count(obs, 'left')],
         ].map(([label, value]) => {const div = document.createElement('div'); div.className = 'stat'; div.innerHTML = '<b></b><span class="muted"></span>'; div.firstChild.textContent = value; div.lastChild.textContent = label; return div;}));
@@ -164,10 +165,12 @@
             if (o.match) result.append(` camera ${delta(o.match.deltaSeconds)}`);
             if (o.dwellSeconds != null) result.append(` stayed ${duration(o.dwellSeconds)}`);
             if (o.note) result.append(document.createElement('br'), o.note);
-            const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete';
-            remove.addEventListener('click', () => removeObservation(o.id, remove));
-            const actions = document.createElement('div'); actions.append(remove); result.append(actions);
-            tr.append(when(at, o.stop), cell(`You: ${kinds[o.kind]}`), result);
+            if (o.source !== 'rider') {
+              const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete';
+              remove.addEventListener('click', () => removeObservation(o.id, remove));
+              const actions = document.createElement('div'); actions.append(remove); result.append(actions);
+            }
+            tr.append(when(at, o.stop), cell(`${o.source === 'rider' ? `Rider (${views[o.view]})` : 'You'}: ${kinds[o.kind]}`), result);
           } else {
             result.append(badge(s.verdict));
             if (s.duplicateOf) result.append(' repeat alert');
@@ -221,7 +224,7 @@
       function csv() {
         const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
         const lines = [
-          ...data.observations.map(o => [o.observedAt, o.stop, 'manual', o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.dwellSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
+          ...data.observations.map(o => [o.observedAt, o.stop, o.source ?? 'manual', o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.dwellSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
           ...data.sightings.map(s => [s.eventAt || s.receivedAt, 'camera', 'camera', s.duplicateOf ? 'repeat' : 'sighting', s.verdict, '', '', '', '', '', '', s.id]),
         ].sort((a, b) => a[0].localeCompare(b[0]));
         lines.unshift(['time', 'stop', 'source', 'kind', 'verdict', 'matched_camera_at', 'delta_seconds', 'dwell_seconds', 'note', 'feed_status_when_logged', 'camera_latest_when_logged', 'id']);
