@@ -94,7 +94,7 @@
 
     <section class="card" aria-labelledby="timeline-title">
       <div class="row" style="justify-content: space-between"><h2 id="timeline-title">Last 14 days</h2><button type="button" id="csv">Download CSV</button></div>
-      <table><thead><tr><th>Time</th><th>Source</th><th>Result</th></tr></thead><tbody id="timeline"></tbody></table>
+      <table><thead><tr><th>Time and stop</th><th>Source</th><th>Result</th></tr></thead><tbody id="timeline"></tbody></table>
     </section>
   </main>
   <script>
@@ -105,6 +105,7 @@
       const day = iso => new Date(iso).toLocaleDateString('en-US', {...zone, weekday: 'short', month: 'short', day: 'numeric'});
       const ago = ms => ms < 60_000 ? `${Math.floor(ms / 1000)}s ago` : ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min ago` : ms < 86_400_000 ? `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms % 3_600_000 / 60_000)} min ago` : `${Math.floor(ms / 86_400_000)} days ago`;
       const kinds = {arrived: 'arrived', left: 'left', 'no-bus': 'no bus'};
+      const stops = {camera: 'BEI corner', fehren: 'Fehren'};
       const duration = s => s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
       const delta = s => s === 0 ? 'same moment' : `${Math.abs(s) >= 60 ? `${Math.floor(Math.abs(s) / 60)}m ${Math.abs(s) % 60}s` : `${Math.abs(s)}s`} ${s < 0 ? 'earlier' : 'later'}`;
       const labels = {
@@ -115,6 +116,7 @@
       let data = null, skew = 0;
 
       function cell(text, className = '') {const td = document.createElement('td'); td.textContent = text; if (className) td.className = className; return td;}
+      function when(at, stop) {const td = cell(clock(at), 'time'); const where = document.createElement('div'); where.className = 'muted'; where.textContent = stops[stop]; td.append(where); return td;}
       function badge(verdict) {const [text, tone] = labels[verdict]; const span = document.createElement('span'); span.className = `badge ${tone}`; span.textContent = text; return span;}
 
       function tick() {
@@ -165,11 +167,11 @@
             const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete';
             remove.addEventListener('click', () => removeObservation(o.id, remove));
             const actions = document.createElement('div'); actions.append(remove); result.append(actions);
-            tr.append(cell(clock(at), 'time'), cell(`You: ${kinds[o.kind]}${o.stop === 'fehren' ? ' at Fehren' : ''}`), result);
+            tr.append(when(at, o.stop), cell(`You: ${kinds[o.kind]}`), result);
           } else {
             result.append(badge(s.verdict));
             if (s.duplicateOf) result.append(' repeat alert');
-            tr.append(cell(clock(at), 'time'), cell('Camera'), result);
+            tr.append(when(at, 'camera'), cell('Camera'), result);
           }
           out.push(tr);
           return out;
@@ -219,10 +221,10 @@
       function csv() {
         const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
         const lines = [
-          ...data.observations.map(o => [o.observedAt, `manual-${o.stop}`, o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.dwellSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
-          ...data.sightings.map(s => [s.eventAt || s.receivedAt, 'camera', s.duplicateOf ? 'repeat' : 'sighting', s.verdict, '', '', '', '', '', '', s.id]),
+          ...data.observations.map(o => [o.observedAt, o.stop, 'manual', o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.dwellSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
+          ...data.sightings.map(s => [s.eventAt || s.receivedAt, 'camera', 'camera', s.duplicateOf ? 'repeat' : 'sighting', s.verdict, '', '', '', '', '', '', s.id]),
         ].sort((a, b) => a[0].localeCompare(b[0]));
-        lines.unshift(['time', 'source', 'kind', 'verdict', 'matched_camera_at', 'delta_seconds', 'dwell_seconds', 'note', 'feed_status_when_logged', 'camera_latest_when_logged', 'id']);
+        lines.unshift(['time', 'stop', 'source', 'kind', 'verdict', 'matched_camera_at', 'delta_seconds', 'dwell_seconds', 'note', 'feed_status_when_logged', 'camera_latest_when_logged', 'id']);
         const link = document.createElement('a');
         link.href = URL.createObjectURL(new Blob([lines.map(line => line.map(quote).join(',')).join('\n')], {type: 'text/csv'}));
         link.download = `bustrackr-debug-${data.now.slice(0, 10)}.csv`;
