@@ -53,9 +53,7 @@ Map mode loads the 3D scene (chapter 5) lazily, so Simple riders never download 
 
 `POST /api/feedback` takes `{id, verdict, view, stop, release}`. The browser generates `id` once per tap, so a retried request is stored once, even across worker restarts.
 
-The worker appends each report as one line of JSON to `.data/alerts.json.feedback.jsonl` and never rewrites the file. It doesn't trust the client's copy of the prediction. It attaches its own `/api/shuttle` prediction from the moment the report arrived. That gives a direct error measurement: the rider says "here" at 3:21, the model said 3:19.
-
-If the worker crashes mid-append, the last line is half written. On startup, `createFeedbackLog()` skips any line that won't parse and starts the next record on a new line.
+The worker saves each tap as a row in the `reports` table of `.data/reports.sqlite`, the same table that holds what admins log on /debug. It doesn't trust the client's copy of the prediction. It attaches its own `/api/shuttle` prediction from the moment the report arrived. That gives a direct error measurement: the rider says "here" at 3:21, the model said 3:19.
 
 Rate limit: 10 requests per minute per IP.
 

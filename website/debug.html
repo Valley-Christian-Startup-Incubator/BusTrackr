@@ -105,7 +105,7 @@
       const day = iso => new Date(iso).toLocaleDateString('en-US', {...zone, weekday: 'short', month: 'short', day: 'numeric'});
       const ago = ms => ms < 60_000 ? `${Math.floor(ms / 1000)}s ago` : ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min ago` : ms < 86_400_000 ? `${Math.floor(ms / 3_600_000)} h ${Math.floor(ms % 3_600_000 / 60_000)} min ago` : `${Math.floor(ms / 86_400_000)} days ago`;
       const kinds = {arrived: 'arrived', left: 'left', 'no-bus': 'no bus'};
-      const stops = {camera: 'BEI corner', fehren: 'Fehren'};
+      const stops = {camera: 'BEI corner', campus: 'Campus', fehren: 'Fehren'};
       const views = {simple: 'Simple', map: 'Map'};
       const duration = s => s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
       const delta = s => s === 0 ? 'same moment' : `${Math.abs(s) >= 60 ? `${Math.floor(Math.abs(s) / 60)}m ${Math.abs(s) % 60}s` : `${Math.abs(s)}s`} ${s < 0 ? 'earlier' : 'later'}`;
@@ -170,7 +170,7 @@
               remove.addEventListener('click', () => removeObservation(o.id, remove));
               const actions = document.createElement('div'); actions.append(remove); result.append(actions);
             }
-            tr.append(when(at, o.stop), cell(`${o.source === 'rider' ? `Rider (${views[o.view]})` : 'You'}: ${kinds[o.kind]}`), result);
+            tr.append(when(at, o.stop ?? 'camera'), cell(`${o.source === 'rider' ? `Rider (${views[o.view]})` : 'You'}: ${kinds[o.kind]}`), result);
           } else {
             result.append(badge(s.verdict));
             if (s.duplicateOf) result.append(' repeat alert');
@@ -224,7 +224,7 @@
       function csv() {
         const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
         const lines = [
-          ...data.observations.map(o => [o.observedAt, o.stop, o.source ?? 'manual', o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.dwellSeconds, o.note, o.feedStatus, o.cameraLatestAt, o.id]),
+          ...data.observations.map(o => [o.observedAt, o.stop, o.source, o.kind, o.verdict, o.match?.eventAt, o.match?.deltaSeconds, o.dwellSeconds, o.note, o.context.feedStatus, o.context.cameraLatestAt, o.id]),
           ...data.sightings.map(s => [s.eventAt || s.receivedAt, 'camera', 'camera', s.duplicateOf ? 'repeat' : 'sighting', s.verdict, '', '', '', '', '', '', s.id]),
         ].sort((a, b) => a[0].localeCompare(b[0]));
         lines.unshift(['time', 'stop', 'source', 'kind', 'verdict', 'matched_camera_at', 'delta_seconds', 'dwell_seconds', 'note', 'feed_status_when_logged', 'camera_latest_when_logged', 'id']);
